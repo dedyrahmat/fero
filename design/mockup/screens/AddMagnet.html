@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Add Torrent, magnet before file list</title>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&amp;family=Onest:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#4A6600}a:hover{color:#2F4200}
+.fx-btn{font:500 13.5px/1 Onest,sans-serif;color:#14171A;background:#D9DED5;border:0;border-radius:999px;height:40px;padding:0 18px;display:inline-flex;align-items:center;gap:8px;cursor:pointer}
+.fx-btn:focus-visible,.fx-seg:focus-visible,.fx-in:focus-visible{outline:2px solid #4A6600;outline-offset:2px}
+.fx-seg{all:unset;font:500 13px/1 Onest,sans-serif;color:#555C61;padding:10px 16px;border-radius:999px;cursor:pointer}
+.fx-in{box-sizing:border-box;height:42px;padding:0 14px;border-radius:12px;background:#E3E7E0;border:0;color:#14171A;font:400 13px 'JetBrains Mono',monospace}
+.mono{font-family:'JetBrains Mono',monospace;font-variant-numeric:tabular-nums}
+.lbl{font:500 10.5px/1 'JetBrains Mono',monospace;letter-spacing:.08em;text-transform:uppercase;color:#555C61}
+@keyframes fx-pulse{0%,100%{opacity:.25}50%{opacity:1}}
+@media (prefers-reduced-motion:reduce){.fx-p{animation:none!important;opacity:.6}}
+.fx-btn{white-space:nowrap;gap:7px;justify-content:center;flex-shrink:0}
+.fx-btn svg,.fx-tab svg,.fx-seg svg,.fx-nav svg,.fx-chip svg,.fx-back svg,h3 svg{margin:0!important;flex:none}
+.fx-tab,.fx-seg,.fx-chip,.fx-back{display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap}
+.fx-nav>svg{width:18px;height:18px}
+.fx-nav .mono{white-space:nowrap}
+h3:has(svg){display:flex;align-items:center;gap:10px}
+</style>
+</head>
+<body>
+<div style="width:1440px;height:900px;position:relative;overflow:hidden;background:#D9DDD6;font-family:Onest,sans-serif;color:#14171A">
+  <div aria-hidden="true" style="position:absolute;inset:0;background:rgba(20,23,26,.28)"></div>
+
+  <section role="dialog" aria-modal="true" aria-labelledby="mg-h" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:800px;box-sizing:border-box;border-radius:24px;background:#F7F8F5;border:0;box-shadow:0 40px 120px rgba(20,23,26,.25);display:flex;flex-direction:column;overflow:hidden">
+    <header style="display:flex;align-items:center;gap:16px;padding:22px 24px 18px">
+      <h1 id="mg-h" style="margin:0;font:700 24px/1 'Bricolage Grotesque',sans-serif">Add Torrent</h1>
+      <div role="tablist" aria-label="Source" style="display:flex;gap:4px;padding:4px;border-radius:999px;background:#E6E9E3">
+        <button class="fx-seg" role="tab" aria-selected="true" style="background:#14171A;color:#F2F3EE"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true" style="flex:none;vertical-align:-3px;margin-right:6px"><path d="M17 2H19.5C20.3284 2 21 2.67157 21 3.5V5.5C21 6.32843 20.3284 7 19.5 7H17M17 2H13C7.47715 2 3 6.47715 3 12C3 17.5228 7.47715 22 13 22H17M17 2V7M17 7H13C10.2386 7 8 9.23858 8 12C8 14.7614 10.2386 17 13 17H17M17 17H19.5C20.3284 17 21 17.6716 21 18.5V20.5C21 21.3284 20.3284 22 19.5 22H17M17 17V22" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"></path></svg>Magnet link</button>
+        <button class="fx-seg" role="tab" aria-selected="false"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true" style="flex:none;vertical-align:-3px;margin-right:6px" data-icon="document"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><path d="M11 22H13C16.7712 22 18.6569 22 19.8284 20.8284C21 19.6569 21 17.7712 21 14V10C21 6.22876 21 4.34315 19.8284 3.17157C18.6569 2 16.7712 2 13 2H11C7.22876 2 5.34315 2 4.17157 3.17157C3 4.34315 3 6.22876 3 10V14C3 17.7712 3 19.6569 4.17157 20.8284C5.34315 22 7.22876 22 11 22Z"></path><path d="M8 10H16"></path><path d="M8 14H13"></path></g></svg>Torrent file</button>
+      </div>
+    </header>
+
+    <div style="display:flex;flex-direction:column;gap:20px;padding:4px 24px 24px">
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <label for="mg" style="font-size:13px;font-weight:500">Magnet link</label>
+        <input id="mg" class="fx-in" value="magnet:?xt=urn:btih:dd8255ecdc7ca55fb0bbf81323d87062db1f6d1c&amp;dn=Big+Buck+Bunny" style="width:100%">
+      </div>
+
+      <!-- fetching -->
+      <div role="status" style="display:flex;flex-direction:column;gap:12px;padding:16px;border-radius:16px;background:#FFFFFF;border:0">
+        <div style="display:flex;align-items:center;gap:10px">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true" style="flex:none;vertical-align:-3px;color:#6A4FD0"><path d="M17 2H19.5C20.3284 2 21 2.67157 21 3.5V5.5C21 6.32843 20.3284 7 19.5 7H17M17 2H13C7.47715 2 3 6.47715 3 12C3 17.5228 7.47715 22 13 22H17M17 2V7M17 7H13C10.2386 7 8 9.23858 8 12C8 14.7614 10.2386 17 13 17H17M17 17H19.5C20.3284 17 21 17.6716 21 18.5V20.5C21 21.3284 20.3284 22 19.5 22H17M17 17V22" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"></path></svg>
+          <span style="font-size:14px;font-weight:600;color:#4B36A8">Getting the file list…</span>
+          <span class="mono" style="margin-left:auto;font-size:12px;color:#555C61">asked 3 peers · 12 s</span>
+        </div>
+        <div aria-hidden="true" style="display:grid;grid-template-columns:repeat(40,minmax(0,1fr));gap:2px;height:10px">
+          <span class="fx-p" style="border-radius:2px;background:#B9A6FF;animation:fx-pulse 1.6s ease-in-out infinite;animation-delay:0.00s"></span><span class="fx-p" style="border-radius:2px;background:#B9A6FF;animation:fx-pulse 1.6s ease-in-out infinite;animation-delay:0.04s"></span><span class="fx-p" style="border-radius:2px;background:#B9A6FF;animation:fx-pulse 1.6s ease-in-out infinite;animation-delay:0.08s"></span><span class="fx-p" style="border-radius:2px;background:#B9A6FF;animation:fx-pulse 1.6s ease-in-out infinite;animation-delay:0.12s"></span><span class="fx-p" style="border-radius:2px;background:#B9A6FF;animation:fx-pulse 1.6s ease-in-out infinite;animation-delay:0.16s"></span><span class="fx-p" style="border-radius:2px;background:#B9A6FF;animation:fx-pulse 1.6s ease-in-out infinite;animation-delay:0.20s"></span><span class="fx-p" style="border-radius:2px;background:#B9A6FF;animation:fx-pulse 1.6s ease-in-out infinite;animation-delay:0.24s"></span><span class="fx-p" style="border-radius:2px;background:#B9A6FF;animation:fx-pulse 1.6s ease-in-out infinite;animation-delay:0.28s"></span><span class="fx-p" style="border-radius:2px;background:#B9A6FF;animation:fx-pulse 1.6s ease-in-out infinite;animation-delay:0.32s"></span><span class="fx-p" style="border-radius:2px;background:#B9A6FF;animation:fx-pulse 1.6s ease-in-out infinite;animation-delay:0.36s"></span><span class="fx-p" style="border-radius:2px;background:#B9A6FF;animation:fx-pulse 1.6s ease-in-out infinite;animation-delay:0.40s"></span><span class="fx-p" style="border-radius:2px;background:#B9A6FF;animation:fx-pulse 1.6s ease-in-out infinite;animation-delay:0.44s"></span><span class="fx-p" style="border-radius:2px;background:#B9A6FF;animation:fx-pulse 1.6s ease-in-out infinite;animation-delay:0.48s"></span><span class="fx-p" style="border-radius:2px;background:#B9A6FF;animation:fx-pulse 1.6s ease-in-out infinite;animation-delay:0.52s"></span><span class="fx-p" style="border-radius:2px;background:#B9A6FF;animation:fx-pulse 1.6s ease-in-out infinite;animation-delay:0.56s"></span><span class="fx-p" style="border-radius:2px;background:#B9A6FF;animation:fx-pulse 1.6s ease-in-out infinite;animation-delay:0.60s"></span><span class="fx-p" style="border-radius:2px;background:#B9A6FF;animation:fx-pulse 1.6s ease-in-out infinite;animation-delay:0.64s"></span><span class="fx-p" style="border-radius:2px;background:#B9A6FF;animation:fx-pulse 1.6s ease-in-out infinite;animation-delay:0.68s"></span><span class="fx-p" style="border-radius:2px;background:#B9A6FF;animation:fx-pulse 1.6s ease-in-out infinite;animation-delay:0.72s"></span><span class="fx-p" style="border-radius:2px;background:#B9A6FF;animation:fx-pulse 1.6s ease-in-out infinite;animation-delay:0.76s"></span><span class="fx-p" style="border-radius:2px;background:#B9A6FF;animation:fx-pulse 1.6s ease-in-out infinite;animation-delay:0.80s"></span><span class="fx-p" style="border-radius:2px;background:#B9A6FF;animation:fx-pulse 1.6s ease-in-out infinite;animation-delay:0.84s"></span><span class="fx-p" style="border-radius:2px;background:#B9A6FF;animation:fx-pulse 1.6s ease-in-out infinite;animation-delay:0.88s"></span><span class="fx-p" style="border-radius:2px;background:#B9A6FF;animation:fx-pulse 1.6s ease-in-out infinite;animation-delay:0.92s"></span><span class="fx-p" style="border-radius:2px;background:#B9A6FF;animation:fx-pulse 1.6s ease-in-out infinite;animation-delay:0.96s"></span><span class="fx-p" style="border-radius:2px;background:#B9A6FF;animation:fx-pulse 1.6s ease-in-out infinite;animation-delay:1.00s"></span><span class="fx-p" style="border-radius:2px;background:#B9A6FF;animation:fx-pulse 1.6s ease-in-out infinite;animation-delay:1.04s"></span><span class="fx-p" style="border-radius:2px;background:#B9A6FF;animation:fx-pulse 1.6s ease-in-out infinite;animation-delay:1.08s"></span><span class="fx-p" style="border-radius:2px;background:#B9A6FF;animation:fx-pulse 1.6s ease-in-out infinite;animation-delay:1.12s"></span><span class="fx-p" style="border-radius:2px;background:#B9A6FF;animation:fx-pulse 1.6s ease-in-out infinite;animation-delay:1.16s"></span><span class="fx-p" style="border-radius:2px;background:#B9A6FF;animation:fx-pulse 1.6s ease-in-out infinite;animation-delay:1.20s"></span><span class="fx-p" style="border-radius:2px;background:#B9A6FF;animation:fx-pulse 1.6s ease-in-out infinite;animation-delay:1.24s"></span><span class="fx-p" style="border-radius:2px;background:#B9A6FF;animation:fx-pulse 1.6s ease-in-out infinite;animation-delay:1.28s"></span><span class="fx-p" style="border-radius:2px;background:#B9A6FF;animation:fx-pulse 1.6s ease-in-out infinite;animation-delay:1.32s"></span><span class="fx-p" style="border-radius:2px;background:#B9A6FF;animation:fx-pulse 1.6s ease-in-out infinite;animation-delay:1.36s"></span><span class="fx-p" style="border-radius:2px;background:#B9A6FF;animation:fx-pulse 1.6s ease-in-out infinite;animation-delay:1.40s"></span><span class="fx-p" style="border-radius:2px;background:#B9A6FF;animation:fx-pulse 1.6s ease-in-out infinite;animation-delay:1.44s"></span><span class="fx-p" style="border-radius:2px;background:#B9A6FF;animation:fx-pulse 1.6s ease-in-out infinite;animation-delay:1.48s"></span><span class="fx-p" style="border-radius:2px;background:#B9A6FF;animation:fx-pulse 1.6s ease-in-out infinite;animation-delay:1.52s"></span><span class="fx-p" style="border-radius:2px;background:#B9A6FF;animation:fx-pulse 1.6s ease-in-out infinite;animation-delay:1.56s"></span>
+        </div>
+        <span style="font-size:12.5px;line-height:1.45;color:#555C61">Only the torrent’s metadata is fetched. No files are written until you confirm.</span>
+      </div>
+
+      <!-- destination with error -->
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <label for="dst" style="font-size:13px;font-weight:500">Destination folder</label>
+        <div style="display:flex;gap:8px">
+          <input id="dst" class="fx-in" value="/Volumes/Media/Open movies" aria-invalid="true" aria-describedby="dst-err" style="flex-grow:1;background:#FBE0D3">
+          <button class="fx-btn" style="height:42px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true" style="flex:none;vertical-align:-3px;"><path d="M20 11.5V9.34843V9.34841C20 7.37415 20 6.38701 19.3844 5.74537C19.3278 5.68635 19.2679 5.63018 19.2049 5.5771C18.5205 5 17.4676 5 15.3617 5H15.0627C14.1398 5 13.6783 5 13.2483 4.88508C13.012 4.82195 12.7844 4.73353 12.5697 4.62157C12.1789 4.41775 11.8526 4.11184 11.2 3.50001L11.2 3.5L10.7598 3.08731L10.7598 3.08731C10.5411 2.88224 10.4317 2.77971 10.3168 2.69039C9.82122 2.30528 9.21332 2.06921 8.57246 2.01303C8.42381 2 8.26914 2 7.9598 2C7.25377 2 6.90076 2 6.60671 2.05201C5.31225 2.28098 4.29971 3.23023 4.05548 4.44379C4 4.71946 4 5.05041 4 5.71231V11.5" stroke-linecap="round" stroke="currentColor"></path>
+<path d="M14 17H10" stroke-linecap="round" stroke="currentColor"></path>
+<path d="M8.70531 22H15.2947C17.2149 22 18.175 22 18.8982 21.5101C19.0858 21.383 19.2585 21.2338 19.4129 21.0655C20.008 20.4167 20.1798 19.4391 20.5233 17.4839C21.0004 14.7678 21.239 13.4097 20.6609 12.433C20.5134 12.1838 20.3315 11.9582 20.1209 11.7634C19.2958 11 17.9621 11 15.2947 11H8.7053C6.0379 11 4.7042 11 3.87908 11.7634C3.66852 11.9582 3.4866 12.1838 3.33908 12.433C2.761 13.4097 2.99958 14.7678 3.47674 17.4839C3.82024 19.4391 3.99198 20.4167 4.58706 21.0655C4.74145 21.2338 4.9142 21.383 5.10183 21.5101C5.825 22 6.7851 22 8.70531 22Z" stroke-linecap="round" stroke="currentColor"></path></svg>Browse…</button>
+        </div>
+        <span id="dst-err" style="display:flex;gap:8px;align-items:center;font-size:12.5px;color:#9A370B">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="10" stroke="currentColor"></circle><path d="M12 7V13" stroke-linecap="round" stroke="currentColor"></path><path d="M12 16H12.0001" stroke-linecap="round" stroke="currentColor"></path></svg>
+          “Media” isn’t connected. Reconnect the drive or choose another folder. Your magnet is kept.
+        </span>
+      </div>
+
+      <div style="display:flex;gap:16px;flex-wrap:wrap">
+        <div style="flex:1 1 280px;display:flex;flex-direction:column;gap:6px;padding:14px;border-radius:14px;background:#EEF0EC">
+          <span class="lbl">Space needed</span>
+          <span style="font-size:13px;color:#3F464B">Unknown until the file list arrives</span>
+        </div>
+        <div style="flex:1 1 280px;display:flex;align-items:center;gap:12px;padding:14px;border-radius:14px;background:#EEF0EC">
+          <button role="switch" aria-checked="false" aria-label="Start paused" style="all:unset;cursor:pointer;width:42px;height:24px;border-radius:999px;background:#C3C9C0;position:relative;flex:none"><span style="position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#FFFFFF"></span></button>
+          <span style="font-size:13.5px;font-weight:500">Start paused</span>
+        </div>
+      </div>
+    </div>
+
+    <footer style="display:flex;align-items:center;gap:10px;padding:16px 24px;background:#EEF0EC">
+      <span style="font-size:12.5px;color:#555C61;flex-grow:1">Start immediately downloads every file without review.</span>
+      <button class="fx-btn" style="background:transparent;border-color:transparent">Cancel</button>
+      <button class="fx-btn"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true" style="flex:none;vertical-align:-3px;"><path d="M3 5.0329L3 18.9671C3 21.2763 5.53435 22.736 7.59662 21.6145L20.4086 14.6474C22.5305 13.4935 22.5305 10.5065 20.4086 9.35258L7.59661 2.38548C5.53435 1.26402 3 2.72368 3 5.0329Z" stroke-linecap="round" stroke="currentColor"></path></svg>Start immediately</button>
+      <button class="fx-btn" aria-disabled="true" style="background:#C6F24E;border-color:#C6F24E;font-weight:600;opacity:.55;cursor:default"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true" style="flex:none;vertical-align:-3px;" data-icon="list"><path d="M20 7L4 7" stroke-linecap="round" stroke="currentColor"></path>
+<path d="M15 12L4 12" stroke-linecap="round" stroke="currentColor"></path>
+<path d="M9 17H4" stroke-linecap="round" stroke="currentColor"></path></svg>Get File List</button>
+    </footer>
+  </section>
+</div>
+</body>
+</html>

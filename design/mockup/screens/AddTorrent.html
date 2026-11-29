@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Add Torrent file review</title>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&amp;family=Onest:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#C6F24E}a:hover{color:#E2FF8F}
+.fx-btn{font:500 13px/1 Onest,sans-serif;color:#ECEDE8;background:#262C31;border:0;border-radius:999px;height:38px;padding:0 16px;display:inline-flex;align-items:center;gap:8px;cursor:pointer}
+.fx-btn:hover{background:#2F363C}
+.fx-btn:focus-visible,.fx-file:focus-visible,.fx-seg:focus-visible,.fx-in:focus-visible{outline:2px solid #C6F24E;outline-offset:2px}
+.fx-seg{all:unset;font:500 13px/1 Onest,sans-serif;color:#A0A7AD;padding:10px 16px;border-radius:999px;cursor:pointer;display:inline-flex;gap:8px;align-items:center}
+.fx-file{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:12px;width:100%;padding:9px 12px;border-radius:10px;cursor:pointer}
+.fx-file:hover{background:#1C2024}
+.fx-in{box-sizing:border-box;height:40px;padding:0 14px;border-radius:12px;background:#22272C;border:0;color:#ECEDE8;font:400 13px 'JetBrains Mono',monospace}
+.mono{font-family:'JetBrains Mono',monospace;font-variant-numeric:tabular-nums}
+.lbl{font:500 10.5px/1 'JetBrains Mono',monospace;letter-spacing:.08em;text-transform:uppercase;color:#A0A7AD}
+.fx-btn{white-space:nowrap;gap:7px;justify-content:center;flex-shrink:0}
+.fx-btn svg,.fx-tab svg,.fx-seg svg,.fx-nav svg,.fx-chip svg,.fx-back svg,h3 svg{margin:0!important;flex:none}
+.fx-tab,.fx-seg,.fx-chip,.fx-back{display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap}
+.fx-nav>svg{width:18px;height:18px}
+.fx-nav .mono{white-space:nowrap}
+h3:has(svg){display:flex;align-items:center;gap:10px}
+</style>
+</head>
+<body>
+<div style="width:1440px;height:900px;position:relative;overflow:hidden;background:#0E1012;font-family:Onest,sans-serif;color:#ECEDE8">
+  <!-- dimmed library behind -->
+  <div aria-hidden="true" style="position:absolute;inset:0;display:flex;gap:0;opacity:.35;filter:blur(1px)">
+    <div style="width:240px;padding:16px;display:flex;flex-direction:column;gap:10px">
+      <div style="height:30px;width:110px;border-radius:9px;background:#1C2024"></div>
+      <div style="height:16px;width:160px;border-radius:6px;background:#1C2024;margin-top:20px"></div>
+      <div style="height:16px;width:140px;border-radius:6px;background:#1C2024"></div>
+      <div style="height:16px;width:150px;border-radius:6px;background:#1C2024"></div>
+    </div>
+    <div style="flex-grow:1;padding:20px;display:flex;flex-direction:column;gap:12px">
+      <div style="height:40px;border-radius:999px;background:#15181B"></div>
+      <div style="height:52px;border-radius:14px;background:#15181B"></div>
+      <div style="height:52px;border-radius:14px;background:#15181B"></div>
+      <div style="height:52px;border-radius:14px;background:#15181B"></div>
+    </div>
+  </div>
+  <div aria-hidden="true" style="position:absolute;inset:0;background:rgba(6,7,8,.6)"></div>
+
+  <section role="dialog" aria-modal="true" aria-labelledby="dlg-title" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:1000px;max-height:820px;box-sizing:border-box;border-radius:24px;background:#15181B;border:0;box-shadow:0 40px 120px rgba(0,0,0,.55);display:flex;flex-direction:column;overflow:hidden">
+    <!-- header -->
+    <header style="display:flex;align-items:center;gap:16px;padding:22px 24px 18px">
+      <h1 id="dlg-title" style="margin:0;font:700 24px/1 'Bricolage Grotesque',sans-serif;letter-spacing:-.01em">Add Torrent</h1>
+      <div role="tablist" aria-label="Source" style="display:flex;gap:4px;padding:4px;border-radius:999px;background:#0E1012">
+        <button class="fx-seg" role="tab" aria-selected="true" style="background:#ECEDE8;color:#0E1012">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke-width="1.8" aria-hidden="true" data-icon="magnet"><path d="M17 2H19.5C20.33 2 21 2.67 21 3.5V5.5C21 6.33 20.33 7 19.5 7H17M17 2H13C7.48 2 3 6.48 3 12C3 17.52 7.48 22 13 22H17M17 2V7M17 7H13C10.24 7 8 9.24 8 12C8 14.76 10.24 17 13 17H17M17 17H19.5C20.33 17 21 17.67 21 18.5V20.5C21 21.33 20.33 22 19.5 22H17M17 17V22" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"></path></svg>
+          Magnet link</button>
+        <button class="fx-seg" role="tab" aria-selected="false">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke-width="1.6" aria-hidden="true"><path d="M20 11.5V9.35C20 7.37 20 6.39 19.38 5.75C19.33 5.69 19.27 5.63 19.2 5.58C18.52 5 17.47 5 15.36 5H15.06C14.14 5 13.68 5 13.25 4.89C13.01 4.82 12.78 4.73 12.57 4.62C12.18 4.42 11.85 4.11 11.2 3.5L10.76 3.09C10.54 2.88 10.43 2.78 10.32 2.69C9.82 2.31 9.21 2.07 8.57 2.01C8.42 2 8.27 2 7.96 2C7.25 2 6.9 2 6.61 2.05C5.31 2.28 4.3 3.23 4.06 4.44C4 4.72 4 5.05 4 5.71V11.5" stroke-linecap="round" stroke="currentColor"></path><path d="M8.71 22H15.29C17.21 22 18.18 22 18.9 21.51C19.09 21.38 19.26 21.23 19.41 21.07C20.01 20.42 20.18 19.44 20.52 17.48C21 14.77 21.24 13.41 20.66 12.43C20.51 12.18 20.33 11.96 20.12 11.76C19.3 11 17.96 11 15.29 11H8.71C6.04 11 4.7 11 3.88 11.76C3.67 11.96 3.49 12.18 3.34 12.43C2.76 13.41 3 14.77 3.48 17.48C3.82 19.44 3.99 20.42 4.59 21.07C4.74 21.23 4.91 21.38 5.1 21.51C5.83 22 6.79 22 8.71 22Z" stroke-linecap="round" stroke="currentColor"></path></svg>
+          Torrent file</button>
+      </div>
+      <span style="flex-grow:1"></span>
+      <button class="fx-btn" aria-label="Close" style="width:38px;padding:0;justify-content:center;background:transparent;border-color:transparent;color:#A0A7AD"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke-width="1.6" aria-hidden="true" data-icon="close"><path d="M19 5L5 19" stroke-linecap="round" stroke="currentColor"></path><path d="M19 19L5 5" stroke-linecap="round" stroke="currentColor"></path></svg></button>
+    </header>
+
+    <!-- source -->
+    <div style="display:flex;gap:10px;align-items:center;padding:0 24px 18px">
+      <label for="mag" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Magnet link</label>
+      <input id="mag" class="fx-in" value="magnet:?xt=urn:btih:209c8226b299b308beaf2b9cd3fb49212dbd13ec&amp;dn=Tears+of+Steel" style="flex-grow:1">
+      <span style="display:inline-flex;align-items:center;gap:8px;height:40px;padding:0 14px;border-radius:12px;background:#1E2615;color:#C6F24E;font-size:12.5px;font-weight:600;white-space:nowrap">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke-width="2" aria-hidden="true" data-icon="check"><path d="M5 13L9 17L19 7" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"></path></svg>
+        File list from 4 peers
+      </span>
+    </div>
+
+    <div style="display:flex;min-height:0;flex-grow:1;">
+      <!-- file review -->
+      <div style="flex:1 1 auto;min-width:0;padding:16px 16px 12px 24px;display:flex;flex-direction:column;gap:12px;">
+        <div style="display:flex;align-items:center;gap:10px">
+          <div style="flex-grow:1;display:flex;align-items:center;gap:8px;height:36px;padding:0 12px;border-radius:999px;background:#0E1012;border:0">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true" style="color:#A0A7AD"><circle cx="11.5" cy="11.5" r="9.5" stroke="currentColor"></circle><path d="M18.2 18.2L22 22" stroke-linecap="round" stroke="currentColor"></path></svg>
+            <label for="fq" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Search files</label>
+            <input id="fq" placeholder="Search 9 files" style="all:unset;flex-grow:1;font:400 13px Onest,sans-serif;color:#ECEDE8">
+          </div>
+          <button class="fx-btn" style="height:36px">Select all</button>
+          <button class="fx-btn" style="height:36px">Clear</button>
+        </div>
+
+        <div role="group" aria-label="Files in this torrent" style="display:flex;flex-direction:column;gap:1px;overflow:auto">
+          
+            
+              <div style="display:flex;align-items:center;gap:8px;padding:10px 12px 6px;padding-left:12px">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke-width="1.8" aria-hidden="true" style="color:#A0A7AD" data-icon="alt-arrow-down"><path d="M19 9L12 15L5 9" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"></path></svg>
+                <span style="font-size:12.5px;font-weight:600;color:#C9CDC6">Tears of Steel (2012)</span>
+              </div>
+            
+            
+          
+            
+            
+              <button class="fx-file" role="checkbox" aria-checked="true" style="padding-left:34px;background:#1E2328;">
+                <span aria-hidden="true" style="width:18px;height:18px;flex:none;border-radius:6px;display:flex;align-items:center;justify-content:center;background:#C6F24E;color:#0E1012">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke-width="3" aria-hidden="true" data-icon="check"><path d="M5 13L9 17L19 7" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"></path></svg>
+                </span>
+                <span style="flex-grow:1;min-width:0;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">tears_of_steel_1080p.mkv</span>
+                <span style="font-size:11.5px;font-weight:600;width:62px;color:#C6F24E">Selected</span>
+                <span class="mono" style="font-size:12px;color:#A0A7AD;width:70px;text-align:right">1.46 GB</span>
+              </button>
+            
+          
+            
+            
+              <button class="fx-file" role="checkbox" aria-checked="false" style="padding-left:34px;">
+                <span aria-hidden="true" style="width:18px;height:18px;flex:none;border-radius:6px;display:flex;align-items:center;justify-content:center;background:#3A424A">
+                  
+                </span>
+                <span style="flex-grow:1;min-width:0;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#8B9297">tears_of_steel_4k.mov</span>
+                <span style="font-size:11.5px;font-weight:600;width:62px;color:#7F878D">Skipped</span>
+                <span class="mono" style="font-size:12px;color:#A0A7AD;width:70px;text-align:right">6.42 GB</span>
+              </button>
+            
+          
+            
+            
+              <button class="fx-file" role="checkbox" aria-checked="false" style="padding-left:34px;">
+                <span aria-hidden="true" style="width:18px;height:18px;flex:none;border-radius:6px;display:flex;align-items:center;justify-content:center;background:#3A424A">
+                  
+                </span>
+                <span style="flex-grow:1;min-width:0;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#8B9297">tears_of_steel_720p.mkv</span>
+                <span style="font-size:11.5px;font-weight:600;width:62px;color:#7F878D">Skipped</span>
+                <span class="mono" style="font-size:12px;color:#A0A7AD;width:70px;text-align:right">594 MB</span>
+              </button>
+            
+          
+            
+              <div style="display:flex;align-items:center;gap:8px;padding:10px 12px 6px;padding-left:34px">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke-width="1.8" aria-hidden="true" style="color:#A0A7AD" data-icon="alt-arrow-down"><path d="M19 9L12 15L5 9" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"></path></svg>
+                <span style="font-size:12.5px;font-weight:600;color:#C9CDC6">subtitles</span>
+              </div>
+            
+            
+          
+            
+            
+              <button class="fx-file" role="checkbox" aria-checked="true" style="padding-left:56px;">
+                <span aria-hidden="true" style="width:18px;height:18px;flex:none;border-radius:6px;display:flex;align-items:center;justify-content:center;background:#C6F24E;color:#0E1012">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke-width="3" aria-hidden="true" data-icon="check"><path d="M5 13L9 17L19 7" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"></path></svg>
+                </span>
+                <span style="flex-grow:1;min-width:0;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">TOS-en.srt</span>
+                <span style="font-size:11.5px;font-weight:600;width:62px;color:#C6F24E">Selected</span>
+                <span class="mono" style="font-size:12px;color:#A0A7AD;width:70px;text-align:right">42 KB</span>
+              </button>
+            
+          
+            
+            
+              <button class="fx-file" role="checkbox" aria-checked="true" style="padding-left:56px;">
+                <span aria-hidden="true" style="width:18px;height:18px;flex:none;border-radius:6px;display:flex;align-items:center;justify-content:center;background:#C6F24E;color:#0E1012">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke-width="3" aria-hidden="true" data-icon="check"><path d="M5 13L9 17L19 7" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"></path></svg>
+                </span>
+                <span style="flex-grow:1;min-width:0;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">TOS-de.srt</span>
+                <span style="font-size:11.5px;font-weight:600;width:62px;color:#C6F24E">Selected</span>
+                <span class="mono" style="font-size:12px;color:#A0A7AD;width:70px;text-align:right">44 KB</span>
+              </button>
+            
+          
+            
+            
+              <button class="fx-file" role="checkbox" aria-checked="true" style="padding-left:56px;">
+                <span aria-hidden="true" style="width:18px;height:18px;flex:none;border-radius:6px;display:flex;align-items:center;justify-content:center;background:#C6F24E;color:#0E1012">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke-width="3" aria-hidden="true" data-icon="check"><path d="M5 13L9 17L19 7" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"></path></svg>
+                </span>
+                <span style="flex-grow:1;min-width:0;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">TOS-fr.srt</span>
+                <span style="font-size:11.5px;font-weight:600;width:62px;color:#C6F24E">Selected</span>
+                <span class="mono" style="font-size:12px;color:#A0A7AD;width:70px;text-align:right">43 KB</span>
+              </button>
+            
+          
+            
+              <div style="display:flex;align-items:center;gap:8px;padding:10px 12px 6px;padding-left:34px">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke-width="1.8" aria-hidden="true" style="color:#A0A7AD" data-icon="alt-arrow-down"><path d="M19 9L12 15L5 9" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"></path></svg>
+                <span style="font-size:12.5px;font-weight:600;color:#C9CDC6">extras</span>
+              </div>
+            
+            
+          
+            
+            
+              <button class="fx-file" role="checkbox" aria-checked="true" style="padding-left:56px;">
+                <span aria-hidden="true" style="width:18px;height:18px;flex:none;border-radius:6px;display:flex;align-items:center;justify-content:center;background:#C6F24E;color:#0E1012">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke-width="3" aria-hidden="true" data-icon="check"><path d="M5 13L9 17L19 7" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"></path></svg>
+                </span>
+                <span style="flex-grow:1;min-width:0;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">making-of.mp4</span>
+                <span style="font-size:11.5px;font-weight:600;width:62px;color:#C6F24E">Selected</span>
+                <span class="mono" style="font-size:12px;color:#A0A7AD;width:70px;text-align:right">812 MB</span>
+              </button>
+            
+          
+            
+            
+              <button class="fx-file" role="checkbox" aria-checked="false" style="padding-left:56px;">
+                <span aria-hidden="true" style="width:18px;height:18px;flex:none;border-radius:6px;display:flex;align-items:center;justify-content:center;background:#3A424A">
+                  
+                </span>
+                <span style="flex-grow:1;min-width:0;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#8B9297">poster.png</span>
+                <span style="font-size:11.5px;font-weight:600;width:62px;color:#7F878D">Skipped</span>
+                <span class="mono" style="font-size:12px;color:#A0A7AD;width:70px;text-align:right">6 MB</span>
+              </button>
+            
+          
+            
+            
+              <button class="fx-file" role="checkbox" aria-checked="false" style="padding-left:34px;">
+                <span aria-hidden="true" style="width:18px;height:18px;flex:none;border-radius:6px;display:flex;align-items:center;justify-content:center;background:#3A424A">
+                  
+                </span>
+                <span style="flex-grow:1;min-width:0;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#8B9297">README.txt</span>
+                <span style="font-size:11.5px;font-weight:600;width:62px;color:#7F878D">Skipped</span>
+                <span class="mono" style="font-size:12px;color:#A0A7AD;width:70px;text-align:right">3 KB</span>
+              </button>
+            
+          
+        </div>
+      </div>
+
+      <!-- destination -->
+      <div style="flex:0 0 380px;box-sizing:border-box;padding:18px 24px;display:flex;flex-direction:column;gap:18px">
+        <div style="display:flex;flex-direction:column;gap:8px">
+          <span class="lbl">Will be saved as</span>
+          <div class="mono" style="font-size:12.5px;line-height:1.55;padding:12px 14px;border-radius:12px;background:#0E1012;border:0;word-break:break-all">
+            <span style="color:#A0A7AD">~/Movies/Open movies/</span><span>Tears of Steel (2012)/</span><span style="color:#C6F24E">tears_of_steel_1080p.mkv</span>
+          </div>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:8px">
+          <label for="dest" class="lbl">Destination folder</label>
+          <div style="display:flex;gap:8px">
+            <input id="dest" class="fx-in" value="~/Movies/Open movies" style="flex-grow:1;min-width:0">
+            <button class="fx-btn" style="height:40px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true" style="flex:none;vertical-align:-3px;"><path d="M20 11.5V9.34843V9.34841C20 7.37415 20 6.38701 19.3844 5.74537C19.3278 5.68635 19.2679 5.63018 19.2049 5.5771C18.5205 5 17.4676 5 15.3617 5H15.0627C14.1398 5 13.6783 5 13.2483 4.88508C13.012 4.82195 12.7844 4.73353 12.5697 4.62157C12.1789 4.41775 11.8526 4.11184 11.2 3.50001L11.2 3.5L10.7598 3.08731L10.7598 3.08731C10.5411 2.88224 10.4317 2.77971 10.3168 2.69039C9.82122 2.30528 9.21332 2.06921 8.57246 2.01303C8.42381 2 8.26914 2 7.9598 2C7.25377 2 6.90076 2 6.60671 2.05201C5.31225 2.28098 4.29971 3.23023 4.05548 4.44379C4 4.71946 4 5.05041 4 5.71231V11.5" stroke-linecap="round" stroke="currentColor"></path>
+<path d="M14 17H10" stroke-linecap="round" stroke="currentColor"></path>
+<path d="M8.70531 22H15.2947C17.2149 22 18.175 22 18.8982 21.5101C19.0858 21.383 19.2585 21.2338 19.4129 21.0655C20.008 20.4167 20.1798 19.4391 20.5233 17.4839C21.0004 14.7678 21.239 13.4097 20.6609 12.433C20.5134 12.1838 20.3315 11.9582 20.1209 11.7634C19.2958 11 17.9621 11 15.2947 11H8.7053C6.0379 11 4.7042 11 3.87908 11.7634C3.66852 11.9582 3.4866 12.1838 3.33908 12.433C2.761 13.4097 2.99958 14.7678 3.47674 17.4839C3.82024 19.4391 3.99198 20.4167 4.58706 21.0655C4.74145 21.2338 4.9142 21.383 5.10183 21.5101C5.825 22 6.7851 22 8.70531 22Z" stroke-linecap="round" stroke="currentColor"></path></svg>Browse…</button>
+          </div>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:10px;padding:14px;border-radius:14px;background:#1A1E21;border:0">
+          <div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;align-items:baseline">
+            <span class="lbl">Space on “Macintosh HD”</span>
+            <span class="mono" style="font-size:12px;color:#C6F24E">2.27 GB of 118 GB free</span>
+          </div>
+          <div aria-hidden="true" style="height:10px;border-radius:999px;background:#0E1012;overflow:hidden;display:flex">
+            <span style="width:62%;background:#3A4046"></span>
+            <span style="width:1.9%;background:#C6F24E"></span>
+          </div>
+          <span style="font-size:12px;line-height:1.45;color:#A0A7AD">Advisory only. Data already on disk can reduce what’s needed.</span>
+        </div>
+
+        <div style="display:flex;align-items:center;gap:12px">
+          <button role="switch" aria-checked="true" aria-label="Start paused" style="all:unset;cursor:pointer;width:42px;height:24px;border-radius:999px;position:relative;flex:none;background:#C6F24E">
+            <span style="position:absolute;top:3px;width:18px;height:18px;border-radius:50%;background:#0E1012;left:21px"></span>
+          </button>
+          <span style="display:flex;flex-direction:column;gap:3px">
+            <span style="font-size:13.5px;font-weight:500">Start paused</span>
+            <span style="font-size:12px;color:#A0A7AD">Default from Settings → Downloads</span>
+          </span>
+        </div>
+      </div>
+    </div>
+
+    <!-- footer -->
+    <footer style="display:flex;align-items:center;gap:12px;padding:16px 24px;background:#121518">
+      <span style="font-size:13.5px"><span class="mono" style="font-weight:500">5</span> of 9 files ·&nbsp;<span class="mono" style="font-weight:500">2.27 GB</span></span>
+      <span style="flex-grow:1"></span>
+      <button class="fx-btn" style="background:transparent">Cancel</button>
+      <button class="fx-btn" style="background:#C6F24E;color:#0E1012;border-color:#C6F24E;font-weight:600;padding:0 20px">Add 5 files</button>
+    </footer>
+  </section>
+</div>
+</body>
+</html>

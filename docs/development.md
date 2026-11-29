@@ -28,7 +28,7 @@ Use the [desktop acceptance helper](#run-phase-1-desktop-acceptance) for the nat
 
 ### Phase 2 — Build the everyday desktop experience
 
-Build **Library**, **Settings**, and **Add Torrent** in native GPUI. [Desktop mockup](../design/fero-desktop.html) · [Design requirements](../PLAN.md#desktop-experience)
+Build **Library**, **Settings**, and **Add Torrent** in native GPUI. [Design export](../design/mockup/README.md) · [Design requirements](../PLAN.md#desktop-experience)
 
 - [x] Build the window with a left filter sidebar, central transfer list, right inspector, and footer. Use native window controls. Place search and **Add Torrent** above the list. Move the inspector below the list at narrow widths and wrap the filters as needed.
 - [x] Apply the rounded rows, panels, and dialogs, pill-shaped actions, warm graphite and parchment palette, Instrument Sans headings, and DM Sans interface text. Keep visible keyboard focus and status labels. Add the pronunciation and Latin meaning to About.

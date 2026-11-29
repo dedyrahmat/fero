@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Fero select mode and trackers, light</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&amp;family=Onest:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#EEF0EC}
+a{color:#4A6600}a:hover{color:#2F4200}
+.fx-btn{font:500 13px/1 Onest,sans-serif;color:#14171A;background:#D9DED5;border:0;border-radius:999px;height:36px;padding:0 14px;display:inline-flex;align-items:center;gap:8px;cursor:pointer}
+.fx-btn:hover{background:#CFD5CB}
+.fx-btn:focus-visible,.fx-rail:focus-visible,.fx-check:focus-visible,.fx-tab:focus-visible{outline:2px solid #4A6600;outline-offset:2px}
+.fx-rail{all:unset;box-sizing:border-box;width:44px;height:44px;border-radius:12px;display:flex;align-items:center;justify-content:center;color:#3F464B;cursor:pointer;position:relative}
+.fx-rail:hover{background:#E2E6DF}
+.fx-tab{all:unset;font:500 13px/1 Onest,sans-serif;color:#555C61;padding:9px 12px;border-radius:999px;cursor:pointer}
+.fx-check{all:unset;box-sizing:border-box;width:20px;height:20px;border-radius:6px;background:#C9CFC6;display:flex;align-items:center;justify-content:center;cursor:pointer;flex:none}
+.mono{font-family:'JetBrains Mono',monospace;font-variant-numeric:tabular-nums}
+.lbl{font:500 10.5px/1 'JetBrains Mono',monospace;letter-spacing:.08em;text-transform:uppercase;color:#555C61}
+.fx-btn{white-space:nowrap;gap:7px;justify-content:center;flex-shrink:0}
+.fx-btn svg,.fx-tab svg,.fx-seg svg,.fx-nav svg,.fx-chip svg,.fx-back svg,h3 svg{margin:0!important;flex:none}
+.fx-tab,.fx-seg,.fx-chip,.fx-back{display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap}
+.fx-nav>svg{width:18px;height:18px}
+.fx-nav .mono{white-space:nowrap}
+h3:has(svg){display:flex;align-items:center;gap:10px}
+</style>
+</helmet>
+<div style="width:100%;min-height:900px;box-sizing:border-box;background:#EEF0EC;color:#14171A;font-family:Onest,sans-serif;display:flex;flex-wrap:wrap">
+
+  <!-- Focus mode icon rail -->
+  <nav aria-label="Library (Focus mode)" style="flex:0 0 68px;box-sizing:border-box;padding:16px 12px;display:flex;flex-direction:column;align-items:center;gap:6px;">
+    <div aria-hidden="true" style="width:30px;height:30px;border-radius:9px;background:#C6F24E;color:#14171A;display:flex;align-items:center;justify-content:center;transform:rotate(-8deg);margin-bottom:6px">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke-width="1.8"><path d="M17 2H19.5C20.3284 2 21 2.67157 21 3.5V5.5C21 6.32843 20.3284 7 19.5 7H17M17 2H13C7.47715 2 3 6.47715 3 12C3 17.5228 7.47715 22 13 22H17M17 2V7M17 7H13C10.2386 7 8 9.23858 8 12C8 14.7614 10.2386 17 13 17H17M17 17H19.5C20.3284 17 21 17.6716 21 18.5V20.5C21 21.3284 20.3284 22 19.5 22H17M17 17V22" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"></path></svg>
+    </div>
+    <button class="fx-rail" aria-label="Expand sidebar"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true"><path d="M14.2109 15L16.7824 12L14.2109 9" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"></path><path d="M14 3L10 3C6.23 3 4.34 3 3.17 4.17C2 5.34 2 7.23 2 11L2 13C2 16.77 2 18.66 3.17 19.83C4.34 21 6.23 21 10 21L14 21C17.77 21 19.66 21 20.83 19.83C22 18.66 22 16.77 22 13L22 11C22 7.23 22 5.34 20.83 4.17C19.66 3 17.77 3 14 3Z" stroke-linecap="round" stroke="currentColor"></path><path d="M9 3L9 21" stroke-linecap="round" stroke="currentColor"></path></svg></button>
+    <button class="fx-rail" aria-label="All, 42" style="background:#FFFFFF;"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true"><path d="M20 7L4 7" stroke-linecap="round" stroke="currentColor"></path><path d="M15 12L4 12" stroke-linecap="round" stroke="currentColor"></path><path d="M9 17H4" stroke-linecap="round" stroke="currentColor"></path></svg></button>
+    <button class="fx-rail" aria-label="Downloading, 3" style="color:#4A6600"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true"><path d="M12 4L12 20M6 14L12 20L18 14" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"></path></svg></button>
+    <button class="fx-rail" aria-label="Seeding, 18" style="color:#1F68B8"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true"><path d="M12 20L12 4M6 10L12 4L18 10" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"></path></svg></button>
+    <button class="fx-rail" aria-label="Waiting, 2" style="color:#8A6A00"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true"><circle cx="12" cy="12" r="10" stroke="currentColor"></circle><path d="M12 8V12L14.5 14.5" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"></path></svg></button>
+    <button class="fx-rail" aria-label="Paused, 6"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true"><path d="M6 22C4.11 22 3.17 22 2.59 21.41C2 20.83 2 19.89 2 18V6C2 4.11 2 3.17 2.59 2.59C3.17 2 4.11 2 6 2C7.89 2 8.83 2 9.41 2.59C10 3.17 10 4.11 10 6V18C10 19.89 10 20.83 9.41 21.41C8.83 22 7.89 22 6 22Z" stroke="currentColor"></path><path d="M18 22C16.11 22 15.17 22 14.59 21.41C14 20.83 14 19.89 14 18V6C14 4.11 14 3.17 14.59 2.59C15.17 2 16.11 2 18 2C19.89 2 20.83 2 21.41 2.59C22 3.17 22 4.11 22 6V18C22 19.89 22 20.83 21.41 21.41C20.83 22 19.89 22 18 22Z" stroke="currentColor"></path></svg></button>
+    <button class="fx-rail" aria-label="Errors, 1" style="color:#B8430F"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true"><circle cx="12" cy="12" r="10" stroke="currentColor"></circle><path d="M12 7V13" stroke-linecap="round" stroke="currentColor"></path><path d="M12 16H12.0001" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"></path></svg><span aria-hidden="true" style="position:absolute;top:7px;right:7px;width:7px;height:7px;border-radius:50%;background:#B8430F"></span></button>
+    <button class="fx-rail" aria-label="Settings" style="margin-top:auto"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true"><circle cx="12" cy="12" r="3" stroke="currentColor"></circle><path d="M12 2C12.93 2 13.4 2 13.77 2.15C14.26 2.36 14.65 2.74 14.85 3.23C14.94 3.46 14.98 3.72 14.99 4.1C15.01 4.66 15.3 5.17 15.78 5.45C16.26 5.73 16.86 5.72 17.35 5.46C17.68 5.28 17.93 5.18 18.17 5.15C18.69 5.08 19.23 5.22 19.65 5.55C19.96 5.79 20.19 6.19 20.66 7C21.13 7.81 21.36 8.21 21.41 8.6C21.48 9.13 21.34 9.66 21.02 10.08C20.87 10.28 20.66 10.44 20.34 10.64C19.87 10.94 19.56 11.44 19.56 12C19.56 12.56 19.87 13.06 20.34 13.36C20.66 13.56 20.87 13.72 21.02 13.92C21.34 14.34 21.48 14.87 21.41 15.4C21.36 15.79 21.13 16.19 20.66 17C20.19 17.81 19.96 18.21 19.65 18.45C19.23 18.78 18.69 18.92 18.17 18.85C17.93 18.82 17.68 18.72 17.35 18.54C16.85 18.28 16.26 18.27 15.78 18.55C15.3 18.83 15.01 19.34 14.99 19.9C14.98 20.28 14.94 20.54 14.85 20.77C14.65 21.26 14.26 21.64 13.77 21.85C13.4 22 12.93 22 12 22C11.07 22 10.6 22 10.24 21.85C9.75 21.64 9.36 21.26 9.15 20.77C9.06 20.54 9.02 20.28 9.01 19.9C8.99 19.34 8.7 18.83 8.22 18.55C7.74 18.27 7.15 18.28 6.65 18.54C6.32 18.72 6.07 18.82 5.83 18.85C5.31 18.92 4.78 18.78 4.35 18.45C4.04 18.21 3.81 17.81 3.34 17C2.87 16.19 2.64 15.79 2.59 15.4C2.52 14.87 2.66 14.34 2.99 13.92C3.13 13.72 3.34 13.56 3.66 13.36C4.13 13.06 4.44 12.56 4.44 12C4.44 11.44 4.13 10.94 3.66 10.64C3.34 10.44 3.13 10.28 2.99 10.08C2.66 9.66 2.52 9.13 2.59 8.6C2.64 8.21 2.87 7.81 3.34 7C3.81 6.19 4.04 5.79 4.35 5.55C4.78 5.22 5.31 5.08 5.83 5.15C6.07 5.18 6.32 5.28 6.65 5.46C7.15 5.72 7.74 5.73 8.22 5.45C8.7 5.17 8.99 4.66 9.01 4.1C9.02 3.72 9.06 3.46 9.15 3.23C9.36 2.74 9.75 2.36 10.24 2.15C10.6 2 11.07 2 12 2Z" stroke="currentColor"></path></svg></button>
+  </nav>
+
+  <main style="flex:999 1 560px;min-width:0;display:flex;flex-direction:column">
+    <!-- Select-mode bar replaces the toolbar -->
+    <div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:14px 20px 0;padding:8px 8px 8px 18px;border-radius:999px;background:#14171A;color:#F2F3EE">
+      <span style="font-weight:600;font-size:14px"><span class="mono">12</span> selected</span>
+      <span style="font-size:12.5px;color:#B7BDB8">of 14 matching <span class="mono">tag:mirror</span></span>
+      <span style="flex-grow:1"></span>
+      <button class="fx-btn" style="background:transparent;color:#F2F3EE;border-color:#3A4045"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true" style="flex:none;vertical-align:-3px;"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><circle cx="12" cy="12" r="10"></circle><path stroke-linejoin="round" d="M8.5 12.5L10.5 14.5L15.5 9.5"></path></g></svg>Select visible</button>
+      <button class="fx-btn" style="background:#2A3035;color:#F2F3EE;border-color:#2A3035"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true" style="flex:none;vertical-align:-3px;"><path d="M6 22C4.11438 22 3.17157 22 2.58579 21.4142C2 20.8284 2 19.8856 2 18V6C2 4.11438 2 3.17157 2.58579 2.58579C3.17157 2 4.11438 2 6 2C7.88562 2 8.82843 2 9.41421 2.58579C10 3.17157 10 4.11438 10 6V18C10 19.8856 10 20.8284 9.41421 21.4142C8.82843 22 7.88562 22 6 22Z" stroke-linecap="round" stroke="currentColor"></path><path d="M18 22C16.1144 22 15.1716 22 14.5858 21.4142C14 20.8284 14 19.8856 14 18V6C14 4.11438 14 3.17157 14.5858 2.58579C15.1716 2 16.1144 2 18 2C19.8856 2 20.8284 2 21.4142 2.58579C22 3.17157 22 4.11438 22 6V18C22 19.8856 22 20.8284 21.4142 21.4142C20.8284 22 19.8856 22 18 22Z" stroke-linecap="round" stroke="currentColor"></path></svg>Pause</button>
+      <button class="fx-btn" style="background:#2A3035;color:#F2F3EE;border-color:#2A3035"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true" style="flex:none;vertical-align:-3px;"><path d="M3 5.0329L3 18.9671C3 21.2763 5.53435 22.736 7.59662 21.6145L20.4086 14.6474C22.5305 13.4935 22.5305 10.5065 20.4086 9.35258L7.59661 2.38548C5.53435 1.26402 3 2.72368 3 5.0329Z" stroke-linecap="round" stroke="currentColor"></path></svg>Resume</button>
+      <button class="fx-btn" style="background:#2A3035;color:#FFB08A;border-color:#2A3035"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true" style="flex:none;vertical-align:-3px;"><path d="M21 6L3 6" stroke-linecap="round" stroke="currentColor"></path><path d="M21 10L3 10" stroke-linecap="round" stroke="currentColor"></path><path d="M11 14L3 14" stroke-linecap="round" stroke="currentColor"></path><path d="M11 18H3" stroke-linecap="round" stroke="currentColor"></path><path d="M21 16.5H14" stroke-linecap="round" stroke="currentColor"></path></svg>Remove…</button>
+      <button class="fx-btn" aria-label="Exit select mode" style="width:36px;padding:0;justify-content:center;background:#F2F3EE;color:#14171A;border-color:#F2F3EE"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke-width="1.8" aria-hidden="true"><path d="M19 5L5 19" stroke-linecap="round" stroke="currentColor"></path><path d="M19 19L5 5" stroke-linecap="round" stroke="currentColor"></path></svg></button>
+    </div>
+
+    <div style="flex-grow:1;display:flex;flex-wrap:wrap">
+      <section aria-label="Transfers" style="flex:999 1 520px;min-width:0;padding:14px 12px;display:flex;flex-direction:column;gap:6px">
+        <sc-for list="{{rows}}" as="r" hint-placeholder-count="8">
+          <div style="display:flex;align-items:center;gap:14px;padding:12px 14px;border-radius:14px;{{r.bg}}">
+            <button class="fx-check" role="checkbox" aria-checked="{{r.ariaChecked}}" aria-label="Select {{r.name}}" style="{{r.checkStyle}}">
+              <sc-if value="{{r.checked}}" hint-placeholder-val="{{true}}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke-width="2.4" aria-hidden="true"><path d="M5 13L9 17L19 7" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"></path></svg></sc-if>
+            </button>
+            <span style="flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:6px">
+              <span style="display:flex;gap:10px;align-items:baseline">
+                <span style="font-size:14px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{r.name}}</span>
+                <span style="margin-left:auto;font-size:12.5px;font-weight:600;white-space:nowrap;color:{{r.color}}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke-width="1.7" aria-hidden="true" style="flex:none;vertical-align:-3px;margin-right:5px"><path d="{{r.icon}}" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"></path></svg>{{r.state}}</span>
+              </span>
+              <span style="display:flex;gap:10px;align-items:center">
+                <span aria-hidden="true" style="flex-grow:1;height:6px;border-radius:999px;background:#DDE1DA;overflow:hidden"><span style="display:block;height:100%;border-radius:999px;width:{{r.pct}};background:{{r.bar}}"></span></span>
+                <span class="mono" style="font-size:11.5px;color:#555C61;width:150px;text-align:right">{{r.meta}}</span>
+              </span>
+            </span>
+          </div>
+        </sc-for>
+      </section>
+
+      <!-- Inspector: Trackers tab -->
+      <aside aria-label="Selected transfer" style="flex:1 1 400px;max-width:440px;min-width:360px;box-sizing:border-box;margin:14px 16px 14px 0;padding:20px;border-radius:20px;background:#FFFFFF;border:0;display:flex;flex-direction:column;gap:12px">
+        <div style="display:flex;flex-direction:column;gap:8px">
+          <span class="lbl" style="color:#8A6A00">Waiting for peers · Open movies</span>
+          <h2 style="margin:0;font:700 22px/1.15 'Bricolage Grotesque',sans-serif">Sintel (2010) · Blender Open Movie · 4K</h2>
+        </div>
+        <div role="tablist" aria-label="Inspector" style="display:flex;gap:4px;padding:4px;border-radius:999px;background:#EEF0EC;align-self:flex-start">
+          <button class="fx-tab" role="tab" aria-selected="false"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true" style="flex:none;vertical-align:-3px;margin-right:6px"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><circle cx="12" cy="12" r="10"></circle><path d="M12 17V11"></path><path stroke-linejoin="round" d="M12 8H12.0001"></path></g></svg>Overview</button>
+          <button class="fx-tab" role="tab" aria-selected="false"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true" style="flex:none;vertical-align:-3px;margin-right:6px"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><path d="M11 22H13C16.7712 22 18.6569 22 19.8284 20.8284C21 19.6569 21 17.7712 21 14V10C21 6.22876 21 4.34315 19.8284 3.17157C18.6569 2 16.7712 2 13 2H11C7.22876 2 5.34315 2 4.17157 3.17157C3 4.34315 3 6.22876 3 10V14C3 17.7712 3 19.6569 4.17157 20.8284C5.34315 22 7.22876 22 11 22Z"></path><path d="M8 10H16"></path><path d="M8 14H13"></path></g></svg>Files</button>
+          <button class="fx-tab" role="tab" aria-selected="false"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true" style="flex:none;vertical-align:-3px;margin-right:6px"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><circle cx="9" cy="6" r="4"></circle><path d="M15 9C16.6569 9 18 7.65685 18 6C18 4.34315 16.6569 3 15 3"></path><ellipse cx="9" cy="17" rx="7" ry="4"></ellipse><path d="M18 14C19.7542 14.3847 21 15.3589 21 16.5C21 17.5293 19.9863 18.4229 18.5 18.8704"></path></g></svg>Peers</button>
+          <button class="fx-tab" role="tab" aria-selected="true" style="background:#14171A;color:#F2F3EE"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true" style="flex:none;vertical-align:-3px;margin-right:6px"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><path d="M6 21H18C19.8856 21 20.8284 21 21.4142 20.4142C22 19.8284 22 18.8856 22 17C22 15.1144 22 14.1716 21.4142 13.5858C20.8284 13 19.8856 13 18 13H6C4.11438 13 3.17157 13 2.58579 13.5858C2 14.1716 2 15.1144 2 17C2 18.8856 2 19.8284 2.58579 20.4142C3.17157 21 4.11438 21 6 21Z"></path><path d="M6 10H18C19.8856 10 20.8284 10 21.4142 9.41421C22 8.82843 22 7.88562 22 6C22 4.11438 22 3.17157 21.4142 2.58579C20.8284 2 19.8856 2 18 2H6C4.11438 2 3.17157 2 2.58579 2.58579C2 3.17157 2 4.11438 2 6C2 7.88562 2 8.82843 2.58579 9.41421C3.17157 10 4.11438 10 6 10Z"></path><path d="M11 6H18"></path><path d="M6 6H8"></path><path d="M11 17H18"></path><path d="M6 17H8"></path></g></svg>Trackers</button>
+        </div>
+
+        <div style="display:flex;gap:12px;padding:14px;border-radius:14px;background:#FFF3EC;border:0">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true" style="color:#B8430F;flex:none"><circle cx="12" cy="12" r="10" stroke="currentColor"></circle><path d="M12 7V13" stroke-linecap="round" stroke="currentColor"></path><path d="M12 16H12.0001" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"></path></svg>
+          <div style="display:flex;flex-direction:column;gap:4px">
+            <span style="font-size:13.5px;font-weight:600;color:#7A2C08">Why it’s stalled</span>
+            <span style="font-size:13px;line-height:1.45;color:#5A3A2A">2 of 3 trackers can’t be reached and DHT has found no peers yet. Reannounce, or add a working tracker.</span>
+          </div>
+        </div>
+
+        <div style="display:flex;flex-direction:column;background:#F6F7F4;border-radius:14px;overflow:hidden">
+          <sc-for list="{{trackers}}" as="t" hint-placeholder-count="4">
+            <div style="display:flex;flex-direction:column;gap:6px;padding:12px 14px;">
+              <span style="display:flex;gap:10px;align-items:center">
+                <span style="display:flex;color:{{t.color}}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke-width="1.7" aria-hidden="true" style="flex:none;vertical-align:-3px;margin-right:0px"><path d="{{t.icon}}" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"></path></svg></span>
+                <span class="mono" style="font-size:12px;flex-grow:1;word-break:break-all">{{t.url}}</span>
+                <span style="font-size:12px;font-weight:600;color:{{t.color}};white-space:nowrap">{{t.status}}</span>
+              </span>
+              <span class="mono" style="font-size:11.5px;color:#555C61;padding-left:18px">{{t.detail}}</span>
+            </div>
+          </sc-for>
+        </div>
+
+        <div style="display:flex;flex-wrap:wrap;gap:8px">
+          <button class="fx-btn" style="background:#C6F24E;border-color:#C6F24E;font-weight:600"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true" style="flex:none;vertical-align:-3px;"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"><path d="M3.67981 13L3.67981 11.3333C3.67981 6.73096 7.4402 3 12.0789 3C15.1178 3 17.7799 4.60136 19.2545 7M2 11.3333L3.67981 13L5.35962 11.3333"></path><path d="M20.3139 11V12.6667C20.3139 17.269 16.5391 21 11.8827 21C8.83213 21 6.15995 19.3986 4.67969 17M22.0001 12.6667L20.3139 11L18.6277 12.6667"></path></g></svg>Reannounce now</button>
+          <button class="fx-btn"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true" style="flex:none;vertical-align:-3px;"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><path d="M6 21H18C19.8856 21 20.8284 21 21.4142 20.4142C22 19.8284 22 18.8856 22 17C22 15.1144 22 14.1716 21.4142 13.5858C20.8284 13 19.8856 13 18 13H6C4.11438 13 3.17157 13 2.58579 13.5858C2 14.1716 2 15.1144 2 17C2 18.8856 2 19.8284 2.58579 20.4142C3.17157 21 4.11438 21 6 21Z"></path><path d="M6 10H18C19.8856 10 20.8284 10 21.4142 9.41421C22 8.82843 22 7.88562 22 6C22 4.11438 22 3.17157 21.4142 2.58579C20.8284 2 19.8856 2 18 2H6C4.11438 2 3.17157 2 2.58579 2.58579C2 3.17157 2 4.11438 2 6C2 7.88562 2 8.82843 2.58579 9.41421C3.17157 10 4.11438 10 6 10Z"></path><path d="M11 6H18"></path><path d="M6 6H8"></path><path d="M11 17H18"></path><path d="M6 17H8"></path></g></svg>Edit trackers…</button>
+          <button class="fx-btn"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true" style="flex:none;vertical-align:-3px;"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"><path d="M3.67981 13L3.67981 11.3333C3.67981 6.73096 7.4402 3 12.0789 3C15.1178 3 17.7799 4.60136 19.2545 7M2 11.3333L3.67981 13L5.35962 11.3333"></path><path d="M20.3139 11V12.6667C20.3139 17.269 16.5391 21 11.8827 21C8.83213 21 6.15995 19.3986 4.67969 17M22.0001 12.6667L20.3139 11L18.6277 12.6667"></path></g></svg>Force Recheck</button>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:8px;margin-top:auto;padding-top:14px;">
+          <span class="lbl">Peers</span>
+          <span style="font-size:13px;color:#3F464B">0 connected · 0 seeds · 6 known from DHT, none reachable</span>
+        </div>
+      </aside>
+    </div>
+
+    <footer style="display:flex;flex-wrap:wrap;align-items:center;gap:20px;padding:10px 20px;">
+      <span class="mono" style="font-size:12px;color:#555C61">14 of 42 transfers · 12 selected</span>
+      <span style="flex-grow:1"></span>
+      <span class="mono" style="font-size:12.5px"><span style="color:#4A6600" aria-hidden="true">↓ </span>9.1 MB/s</span>
+      <span class="mono" style="font-size:12.5px"><span style="color:#1F68B8" aria-hidden="true">↑ </span>3.0 MB/s</span>
+    </footer>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  baseVals() {
+    var C = { dl: '#4A6600', dlBar: '#9CC72C', seed: '#1F68B8', wait: '#8A6A00', pause: '#6B7378', err: '#B8430F' };
+    var data = [
+      ['Sintel (2010) · Blender Open Movie · 4K', 'Waiting for peers', 'wait', 41, '2.0 of 4.87 GB', true, true],
+      ['ubuntu-24.04.3-desktop-amd64.iso', 'Downloading', 'dl', 64, '11.8 MB/s · 3 min', true],
+      ['Fedora-Workstation-Live-43-1.6.x86_64.iso', 'Seeding', 'seed', 100, '↑ 1.4 MB/s · 1.82', true],
+      ['debian-13.2.0-amd64-netinst.iso', 'Seeding', 'seed', 100, '↑ 620 KB/s · 3.10', true],
+      ['linuxmint-22.2-cinnamon-64bit.iso', 'Paused', 'pause', 38, '1.1 of 2.9 GB', true],
+      ['openSUSE-Tumbleweed-DVD-x86_64-Current.iso', 'Seeding', 'seed', 100, '↑ 210 KB/s · 0.64', true],
+      ['Big Buck Bunny (2008) · 4K 60 fps', 'Seeding', 'seed', 100, '↑ 88 KB/s · 5.40', false],
+      ['Rocky-10.1-x86_64-dvd.iso', 'Downloading', 'dl', 12, '2.3 MB/s · 41 min', true]
+    ];
+    var rows = data.map(function (d) {
+      var c = d[5];
+      return {
+        name: d[0], state: d[1], color: C[d[2]], pct: d[3] + '%', meta: d[4],
+        bar: d[2] === 'dl' ? C.dlBar : C[d[2]],
+        checked: c, ariaChecked: c ? 'true' : 'false',
+        checkStyle: c ? 'background:#14171A;border-color:#14171A;color:#C6F24E' : '',
+        bg: d[6] ? 'background:#DDEBB5' : (c ? 'background:#F7F8F5' : '')
+      };
+    });
+    var trackers = [
+      ['udp://tracker.opentrackr.org:1337/announce', 'Unreachable', C.err, 'Timed out after 15 s · retry in 4 min'],
+      ['https://tracker.example-mirror.net/announce', 'Error', C.err, 'HTTP 503 Service Unavailable'],
+      ['udp://open.stealth.si:80/announce', 'Working', C.seed, '0 seeds · 0 peers · next in 28 min'],
+      ['DHT · PeX · LSD', 'Searching', C.wait, '6 nodes answered, no peers yet']
+    ].map(function (t) { return { url: t[0], status: t[1], color: t[2], detail: t[3] }; });
+    return { rows: rows, trackers: trackers };
+  }
+  renderVals() {
+    var ICONS = {"JetBrains Mono":"M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0 M12 17V11 M12 8H12.0001","Bricolage Grotesque":"M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0 M12 17V11 M12 8H12.0001","Sintel (2010) · Blender Open Movie · 4K":"M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0 M12 17V11 M12 8H12.0001","Waiting for peers":"M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0 M12 8V12L14.5 14.5","Downloading":"M3 15C3 17.8284 3 19.2426 3.87868 20.1213C4.75736 21 6.17157 21 9 21H15C17.8284 21 19.2426 21 20.1213 20.1213C21 19.2426 21 17.8284 21 15 M12 3V16M8 11.625L12 16L16 11.625","Fedora-Workstation-Live-43-1.6.x86_64.iso":"M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0 M12 17V11 M12 8H12.0001","Seeding":"M3 15C3 17.8284 3 19.2426 3.87868 20.1213C4.75736 21 6.17157 21 9 21H15C17.8284 21 19.2426 21 20.1213 20.1213C21 19.2426 21 17.8284 21 15 M12 16V3M8 7.375L12 3L16 7.375","Paused":"M6 22C4.11438 22 3.17157 22 2.58579 21.4142C2 20.8284 2 19.8856 2 18V6C2 4.11438 2 3.17157 2.58579 2.58579C3.17157 2 4.11438 2 6 2C7.88562 2 8.82843 2 9.41421 2.58579C10 3.17157 10 4.11438 10 6V18C10 19.8856 10 20.8284 9.41421 21.4142C8.82843 22 7.88562 22 6 22Z M18 22C16.1144 22 15.1716 22 14.5858 21.4142C14 20.8284 14 19.8856 14 18V6C14 4.11438 14 3.17157 14.5858 2.58579C15.1716 2 16.1144 2 18 2C19.8856 2 20.8284 2 21.4142 2.58579C22 3.17157 22 4.11438 22 6V18C22 19.8856 22 20.8284 21.4142 21.4142C20.8284 22 19.8856 22 18 22Z","Big Buck Bunny (2008) · 4K 60 fps":"M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0 M12 17V11 M12 8H12.0001","Rocky-10.1-x86_64-dvd.iso":"M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0 M12 17V11 M12 8H12.0001","Unreachable":"M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0 M12 7V13 M12 16H12.0001","Timed out after 15 s · retry in 4 min":"M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0 M12 17V11 M12 8H12.0001","Error":"M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0 M12 7V13 M12 16H12.0001","HTTP 503 Service Unavailable":"M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0 M12 17V11 M12 8H12.0001","Working":"M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0 M8.5 12.5L10.5 14.5L15.5 9.5","DHT · PeX · LSD":"M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0 M12 17V11 M12 8H12.0001","Searching":"M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0 M12 8V12L14.5 14.5","All":"M20 7L4 7 M15 12L4 12 M9 17H4","Completed":"M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0 M8.5 12.5L10.5 14.5L15.5 9.5","Errors":"M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0 M12 7V13 M12 16H12.0001","Direct":"M10.0464 14C8.54044 12.4882 8.67609 9.90087 10.3494 8.22108L15.197 3.35462C16.8703 1.67483 19.4476 1.53865 20.9536 3.05046C22.4596 4.56228 22.3239 7.14956 20.6506 8.82935L18.2268 11.2626 M13.9536 10C15.4596 11.5118 15.3239 14.0991 13.6506 15.7789L11.2268 18.2121L8.80299 20.6454C7.12969 22.3252 4.55237 22.4613 3.0464 20.9495C1.54043 19.4377 1.67609 16.8504 3.34939 15.1706L5.77323 12.7373","SOCKS5":"M6 21H18C19.8856 21 20.8284 21 21.4142 20.4142C22 19.8284 22 18.8856 22 17C22 15.1144 22 14.1716 21.4142 13.5858C20.8284 13 19.8856 13 18 13H6C4.11438 13 3.17157 13 2.58579 13.5858C2 14.1716 2 15.1144 2 17C2 18.8856 2 19.8284 2.58579 20.4142C3.17157 21 4.11438 21 6 21Z M6 10H18C19.8856 10 20.8284 10 21.4142 9.41421C22 8.82843 22 7.88562 22 6C22 4.11438 22 3.17157 21.4142 2.58579C20.8284 2 19.8856 2 18 2H6C4.11438 2 3.17157 2 2.58579 2.58579C2 3.17157 2 4.11438 2 6C2 7.88562 2 8.82843 2.58579 9.41421C3.17157 10 4.11438 10 6 10Z M11 6H18 M6 6H8 M11 17H18 M6 17H8","VPN":"M21 11.9914C21 11.4234 21 10.8996 21 10.4167C21 7.21907 21 5.62028 20.6225 5.08241C20.245 4.54454 18.7417 4.02996 15.7351 3.00079L15.1623 2.80472C13.595 2.26824 12.8114 2 12 2C11.1886 2 10.405 2.26824 8.83772 2.80472L8.26491 3.00079C5.25832 4.02996 3.75503 4.54454 3.37752 5.08241C3 5.62028 3 7.21907 3 10.4167C3 10.8996 3 11.4234 3 11.9914C3 17.6294 7.23896 20.3655 9.89856 21.5273C10.62 21.8424 10.9807 22 12 22C13.0193 22 13.38 21.8424 14.1014 21.5273C16.761 20.3655 21 17.6294 21 11.9914Z M9.5 12.4L10.9286 14L14.5 10","Downloads":"M3 15C3 17.8284 3 19.2426 3.87868 20.1213C4.75736 21 6.17157 21 9 21H15C17.8284 21 19.2426 21 20.1213 20.1213C21 19.2426 21 17.8284 21 15 M12 3V16M8 11.625L12 16L16 11.625","Appearance":"M6 22C4.59987 22 3.8998 22 3.36502 21.7275C2.89462 21.4878 2.51217 21.1054 2.27248 20.635C2 20.1002 2 19.4001 2 18V6C2 4.59987 2 3.8998 2.27248 3.36502C2.51217 2.89462 2.89462 2.51217 3.36502 2.27248C3.8998 2 4.59987 2 6 2C7.40013 2 8.1002 2 8.63498 2.27248C9.10538 2.51217 9.48783 2.89462 9.72752 3.36502C10 3.8998 10 4.59987 10 6V18C10 19.4001 10 20.1002 9.72752 20.635C9.48783 21.1054 9.10538 21.4878 8.63498 21.7275C8.1002 22 7.40013 22 6 22Z M7 19H5 M11.1716 7.07109L13.3137 4.929C14.3037 3.93896 14.7987 3.44394 15.3695 3.25847C15.8717 3.09532 16.4125 3.09532 16.9146 3.25847C17.4855 3.44394 17.9805 3.93896 18.9705 4.929C19.9606 5.91904 20.4556 6.41406 20.6411 6.98489C20.8042 7.48699 20.8042 8.02786 20.6411 8.52997C20.4556 9.10079 19.9606 9.59581 18.9705 10.5859L10 19.5564L10 9.89952C10 9.08202 10 8.67327 10.1522 8.30573C10.3045 7.93818 10.5935 7.64915 11.1716 7.07109Z M6 22L18 22C19.4001 22 20.1002 22 20.635 21.7275C21.1054 21.4878 21.4878 21.1054 21.7275 20.635C22 20.1002 22 19.4001 22 18C22 16.5999 22 15.8998 21.7275 15.365C21.4878 14.8946 21.1054 14.5122 20.635 14.2725C20.1002 14 19.4001 14 18 14H15.5","Network & remote access":"M22 12C22 13.3132 21.7413 14.6136 21.2388 15.8268C20.7362 17.0401 19.9997 18.1425 19.0711 19.0711C18.1425 19.9997 17.0401 20.7362 15.8268 21.2388C14.6136 21.7413 13.3132 22 12 22C10.6868 22 9.38642 21.7413 8.17317 21.2388C6.95991 20.7362 5.85752 19.9997 4.92893 19.0711C4.00035 18.1425 3.26375 17.0401 2.7612 15.8268C2.25866 14.6136 2 13.3132 2 12C2 10.6868 2.25866 9.38642 2.76121 8.17316C3.26375 6.95991 4.00035 5.85752 4.92893 4.92893C5.85752 4.00035 6.95991 3.26375 8.17317 2.7612C9.38642 2.25866 10.6868 2 12 2C13.3132 2 14.6136 2.25866 15.8268 2.76121C17.0401 3.26375 18.1425 4.00035 19.0711 4.92893C19.9997 5.85752 20.7362 6.95991 21.2388 8.17317C21.7413 9.38642 22 10.6868 22 12L22 12Z M16 12C16 13.3132 15.8965 14.6136 15.6955 15.8268C15.4945 17.0401 15.1999 18.1425 14.8284 19.0711C14.457 19.9997 14.016 20.7362 13.5307 21.2388C13.0454 21.7413 12.5253 22 12 22C11.4747 22 10.9546 21.7413 10.4693 21.2388C9.98396 20.7362 9.54301 19.9997 9.17157 19.0711C8.80014 18.1425 8.5055 17.0401 8.30448 15.8268C8.10346 14.6136 8 13.3132 8 12C8 10.6868 8.10346 9.38642 8.30448 8.17316C8.5055 6.95991 8.80014 5.85752 9.17157 4.92893C9.54301 4.00035 9.98396 3.26375 10.4693 2.7612C10.9546 2.25866 11.4747 2 12 2C12.5253 2 13.0454 2.25866 13.5307 2.76121C14.016 3.26375 14.457 4.00035 14.8284 4.92893C15.1999 5.85752 15.4945 6.95991 15.6955 8.17317C15.8965 9.38642 16 10.6868 16 12L16 12Z M2 12H22","Automation & startup":"M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0 M12 8V12L14.5 14.5","Import library":"M4 12C4 16.4183 7.58172 20 12 20C16.4183 20 20 16.4183 20 12 M12 4L12 14M9 11L12 14L15 11","About Fero":"M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0 M12 17V11 M12 8H12.0001"};
+    var v = this.baseVals();
+    Object.keys(v).forEach(function(key){if(Array.isArray(v[key]))v[key].forEach(function(i){var k=i&&[i.state,i.status,i.result,i.label,i.name].find(function(x){return ICONS[x]});if(k)i.icon=ICONS[k];});});
+    return v;
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,28 @@
+{
+  "v": 3,
+  "createdOnFiles": {"v": 1, "at": "2026-11-28T10:00:00Z"},
+  "title": "Fero Desktop Design",
+  "launch": {"view": "canvas"},
+  "pages": [],
+  "boards": {
+    "Main.dc.html": {"x": 0, "y": 0, "w": 1440, "h": 900, "title": "Library · Dark (Depot)", "expand": "fill"},
+    "Inspect.dc.html": {"x": 1520, "y": 0, "w": 1440, "h": 900, "title": "Select mode + Trackers · Light (Yard)", "expand": "fill"},
+    "AddTorrent.dc.html": {"x": 0, "y": 1020, "w": 1440, "h": 900, "title": "Add Torrent · file review", "is_interactive": true},
+    "Settings.dc.html": {"x": 1520, "y": 1020, "w": 1440, "h": 1180, "title": "Settings · Network & remote access", "expand": "fill", "is_interactive": true},
+    "States.dc.html": {"x": 0, "y": 2320, "w": 1440, "h": 1080, "title": "Library states"},
+    "Narrow.dc.html": {"x": 1520, "y": 2320, "w": 480, "h": 900, "title": "Narrow window · 480 px"},
+    "Phone.dc.html": {"x": 2080, "y": 2320, "w": 390, "h": 844, "title": "LAN web access · phone"},
+    "Foundations.dc.html": {"x": 0, "y": 3520, "w": 1440, "h": 1000, "title": "Foundations · tokens, type, icons"},
+    "Appearance.dc.html": {"x": 3040, "y": 0, "w": 1440, "h": 900, "title": "Settings · Appearance · Light (Yard)", "expand": "fill"},
+    "AddMagnet.dc.html": {"x": 3040, "y": 1020, "w": 1440, "h": 900, "title": "Add Torrent · magnet before its file list"},
+    "Downloads.dc.html": {"x": 3040, "y": 2320, "w": 1440, "h": 1060, "title": "Settings · Downloads · Dark", "expand": "fill"},
+    "Automation.dc.html": {"x": 1520, "y": 3520, "w": 1440, "h": 1180, "title": "Settings · Automation & startup · Light", "expand": "fill"},
+    "Import.dc.html": {"x": 3040, "y": 3440, "w": 1440, "h": 900, "title": "Import library · review step"},
+    "Options.dc.html": {"x": 0, "y": 4740, "w": 1440, "h": 900, "title": "Transfer Options dialog"},
+    "Peers.dc.html": {"x": 1520, "y": 4740, "w": 1440, "h": 900, "title": "Peers tab + expanded rate graphs"},
+    "NarrowSettings.dc.html": {"x": 3040, "y": 4740, "w": 480, "h": 900, "title": "Narrow Settings · 480 px"}
+  },
+  "order": ["Main.dc.html", "Inspect.dc.html", "AddTorrent.dc.html", "Settings.dc.html", "States.dc.html", "Narrow.dc.html", "Phone.dc.html", "Foundations.dc.html", "Appearance.dc.html", "AddMagnet.dc.html", "Downloads.dc.html", "Automation.dc.html", "Import.dc.html", "Options.dc.html", "Peers.dc.html", "NarrowSettings.dc.html"],
+  "notes": {},
+  "designSystems": []
+}

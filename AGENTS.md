@@ -4,7 +4,7 @@
 
 - `src/main.rs` starts the GPUI desktop app and runs transfer commands on a worker thread. `src/desktop.rs` and `src/text_field.rs` implement the interface.
 - `src/lib.rs` manages the transfer library and SQLite persistence. `src/bridge.rs` defines the CXX interface to the C++17 engine in `native/`. `build.rs` compiles the bridge and links libtorrent.
-- `src/tests.rs` contains local swarm tests and a manual desktop acceptance helper. `design/` holds the desktop mockup and bundled fonts. `PLAN.md` describes release requirements.
+- `src/tests.rs` contains local swarm tests and a manual desktop acceptance helper. `design/` holds the bundled fonts and icons. Before changing the interface, read `design/mockup/README.md` (design screenshots, static HTML, and tokens) and `docs/design-plan.md`. `PLAN.md` describes release requirements.
 
 ## Build and Run
 
