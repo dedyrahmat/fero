@@ -1,4 +1,4 @@
-use super::management::{ratio_text, speed_text};
+use super::management::{EditTarget, NetworkRoute};
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -34,14 +34,23 @@ impl SettingsSection {
 
     fn icon(self) -> &'static str {
         match self {
-            Self::Downloads => "arrow-down",
-            Self::Appearance => "list-minus",
-            Self::Network => "settings",
+            Self::Downloads => "download-minimalistic",
+            Self::Appearance => "palette",
+            Self::Network => "global",
             Self::Automation => "clock-circle",
-            Self::Import => "folder-open",
+            Self::Import => "import",
             Self::About => "danger-circle",
         }
     }
+}
+
+#[derive(Clone, Copy)]
+enum SettingsForm {
+    Limits,
+    Schedule,
+    Route,
+    Lan,
+    Rss,
 }
 
 fn narrow_settings(window: &Window) -> bool {
@@ -49,6 +58,45 @@ fn narrow_settings(window: &Window) -> bool {
 }
 
 impl Desktop {
+    fn current_settings_section(&self, window: &Window) -> Option<SettingsSection> {
+        self.settings_section
+            .or_else(|| (!narrow_settings(window)).then_some(SettingsSection::Downloads))
+    }
+
+    pub(super) fn reviewing_import(&self) -> bool {
+        self.settings_section == Some(SettingsSection::Import) && self.migration.is_some()
+    }
+
+    pub(super) fn prepare_settings_forms(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if !self.settings || !self.management_loaded {
+            return;
+        }
+        let forms: &[_] = match self.current_settings_section(window) {
+            Some(SettingsSection::Downloads) => &[SettingsForm::Limits, SettingsForm::Schedule],
+            Some(SettingsSection::Network) => &[SettingsForm::Route, SettingsForm::Lan],
+            Some(SettingsSection::Automation) => &[SettingsForm::Rss],
+            _ => &[],
+        };
+        for &form in forms {
+            if self.settings_forms[form as usize].is_none() {
+                let editor = match form {
+                    SettingsForm::Limits => self.library_editor(cx),
+                    SettingsForm::Schedule => self.schedule_editor(cx),
+                    SettingsForm::Route => self.network_editor(cx),
+                    SettingsForm::Lan => self.web_editor(cx),
+                    SettingsForm::Rss => self.feed_editor(
+                        self.management
+                            .subscriptions
+                            .first()
+                            .map(|feed| feed.url.clone()),
+                        cx,
+                    ),
+                };
+                self.settings_forms[form as usize] = Some(editor);
+            }
+        }
+    }
+
     pub(crate) fn show_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_settings_section(SettingsSection::About, window, cx);
     }
@@ -66,6 +114,7 @@ impl Desktop {
             self.show_settings(true, window, cx);
         }
         self.settings_section = Some(section);
+        self.settings_recent = section;
         self.settings_scroll.set_offset(Point::default());
         window.focus(&self.focus);
         cx.notify();
@@ -85,7 +134,7 @@ impl Desktop {
         div()
             .flex()
             .flex_col()
-            .gap_1()
+            .gap(if narrow { px(8.) } else { px(4.) })
             .children(
                 SettingsSection::ALL
                     .into_iter()
@@ -94,6 +143,35 @@ impl Desktop {
                         let active = !narrow
                             && self.settings_section.unwrap_or(SettingsSection::Downloads)
                                 == section;
+                        let recent = narrow && self.settings_recent == section;
+                        let summary = match section {
+                            SettingsSection::Downloads => self
+                                .preferences
+                                .default_folder
+                                .as_ref()
+                                .and_then(|path| path.file_name())
+                                .map_or_else(
+                                    || "~/Downloads".into(),
+                                    |name| name.to_string_lossy().into_owned(),
+                                ),
+                            SettingsSection::Appearance => match self.preferences.theme {
+                                Theme::System => "System",
+                                Theme::Light => "Yard",
+                                Theme::Dark => "Depot",
+                            }
+                            .into(),
+                            SettingsSection::Network if !active && self.management_loaded => {
+                                NetworkRoute::from_settings(&self.management.active_network)
+                                    .label()
+                                    .into()
+                            }
+                            SettingsSection::Automation if self.management_loaded => {
+                                let feeds = self.management.subscriptions.len();
+                                format!("{feeds} {}", if feeds == 1 { "feed" } else { "feeds" })
+                            }
+                            SettingsSection::About => crate::about::VERSION.into(),
+                            _ => String::new(),
+                        };
                         let color = if active { palette.paper } else { palette.ink };
                         let interaction = if active {
                             Palette {
@@ -108,44 +186,63 @@ impl Desktop {
                             .px_3()
                             .min_h(px(if narrow { 46. } else { 40. }))
                             .gap_2()
-                            .text_sm()
+                            .text_size(px(13.))
                             .text_color(color)
                             .child(icon(section.icon(), color, 16.))
                             .child(div().flex_1().min_w_0().child(section.label()))
+                            .when(!summary.is_empty(), |el| {
+                                el.child(
+                                    div()
+                                        .max_w(px(91.))
+                                        .truncate()
+                                        .font_family(MONO_FONT)
+                                        .text_size(px(10.))
+                                        .text_color(if active {
+                                            palette.paper
+                                        } else {
+                                            palette.quiet
+                                        })
+                                        .child(summary),
+                                )
+                            })
                             .when(narrow, |el| {
-                                el.bg(palette.rail)
-                                    .child(div().text_color(palette.quiet).child("›"))
+                                el.bg(if recent { palette.select } else { palette.rail })
+                                    .child(quiet("›", palette))
                             })
                             .when(active, |el| {
                                 el.bg(palette.ink).font_weight(FontWeight::BOLD)
                             })
                             .on_click(cx.listener(move |view, _, window, cx| {
-                                view.settings_section = Some(section);
-                                view.settings_scroll.set_offset(Point::default());
-                                if narrow {
-                                    window.focus(&view.focus);
-                                }
-                                cx.notify();
+                                view.open_settings_section(section, window, cx);
                             }))
                     }),
             )
     }
 
-    pub(super) fn settings_sidebar(&self, palette: Palette, cx: &Context<Self>) -> Stateful<Div> {
+    pub(super) fn settings_sidebar(
+        &self,
+        palette: Palette,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         div()
             .id("settings-sidebar")
             .flex()
             .flex_col()
             .flex_none()
             .min_h_0()
-            .w(px(242.))
+            .w(px(if window.viewport_size().width >= px(1220.) {
+                300.
+            } else {
+                248.
+            }))
             .gap_4()
             .px_3()
             .pt(px(25.))
             .pb_4()
             .overflow_y_scroll()
             .bg(palette.paper)
-            .child(div().child(self.back_settings_button("Back to Library", palette, cx)))
+            .child(div().child(self.back_settings_button("Back to library", false, palette, cx)))
             .child(div().px_3().child(self.heading("Settings", 24.)))
             .child(self.settings_categories(false, palette, cx))
     }
@@ -153,16 +250,19 @@ impl Desktop {
     fn back_settings_button(
         &self,
         label: &'static str,
+        filled: bool,
         palette: Palette,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        button(
-            "settings-back",
-            icon_label("arrow-left", label, palette.ink),
-            palette,
-            false,
-        )
-        .on_click(cx.listener(|view, _, window, cx| view.back_from_settings(window, cx)))
+        control("settings-back", palette)
+            .rounded_full()
+            .h(px(32.))
+            .px_3()
+            .text_sm()
+            .text_color(palette.quiet)
+            .when(filled, |el| el.bg(palette.field))
+            .child(icon_label("arrow-left", label, palette.quiet))
+            .on_click(cx.listener(|view, _, window, cx| view.back_from_settings(window, cx)))
     }
 
     pub(super) fn settings(
@@ -173,33 +273,31 @@ impl Desktop {
     ) -> Stateful<Div> {
         let width = window.viewport_size().width;
         let narrow = narrow_settings(window);
-        let section = if narrow {
-            self.settings_section
-        } else {
-            Some(self.settings_section.unwrap_or(SettingsSection::Downloads))
-        };
+        let review = self.reviewing_import();
+        let section = self.current_settings_section(window);
+        let wide_gap = px(if narrow { 12. } else { 24. });
         let panel = match section {
             Some(SettingsSection::Downloads) => div()
                 .flex()
                 .flex_col()
-                .gap_3()
+                .gap(wide_gap)
                 .child(self.download_settings(palette, window, cx))
                 .child(self.magnet_settings(palette, narrow, cx))
-                .child(self.transfer_limits(palette, cx))
-                .child(self.schedule_settings(palette, cx)),
+                .child(self.transfer_limits(palette, window, cx))
+                .child(self.schedule_settings(palette, window, cx)),
             Some(SettingsSection::Appearance) => self.appearance_settings(palette, window, cx),
             Some(SettingsSection::Network) => div()
                 .flex()
                 .flex_col()
-                .gap_3()
-                .child(self.network_settings(palette, cx))
-                .child(self.lan_settings(palette, cx)),
+                .gap(px(28.))
+                .child(self.network_settings(palette, window, cx))
+                .child(self.lan_settings(palette, window, cx)),
             Some(SettingsSection::Automation) => div()
                 .flex()
                 .flex_col()
-                .gap_3()
+                .gap(wide_gap)
                 .child(self.watched_folders(palette, cx))
-                .child(self.rss_settings(palette, cx))
+                .child(self.rss_settings(palette, window, cx))
                 .child(self.startup_settings(palette, cx)),
             Some(SettingsSection::Import) => self.import_settings(palette, window, cx),
             Some(SettingsSection::About) => self.about_settings(palette, cx),
@@ -212,39 +310,50 @@ impl Desktop {
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.settings_scroll)
-            .px(px(if narrow { 14. } else { 28. }))
-            .pt(px(if narrow { 22. } else { 30. }))
+            .px(px(if narrow { 16. } else { 40. }))
+            .pt(px(if narrow { 18. } else { 28. }))
             .pb(px(44.))
             .child(
                 div()
                     .w_full()
-                    .max_w(px(820.))
-                    .mx_auto()
+                    .max_w(px(if review {
+                        1440.
+                    } else if section == Some(SettingsSection::Automation) {
+                        880.
+                    } else {
+                        840.
+                    }))
                     .flex()
                     .flex_col()
-                    .gap_4()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_3()
-                            .when(narrow, |el| {
-                                let label = if section.is_some() {
-                                    "Settings"
-                                } else {
-                                    "Library"
-                                };
-                                el.child(self.back_settings_button(label, palette, cx).flex_none())
-                            })
-                            .child(self.heading(
-                                section.map_or("Settings", SettingsSection::label),
-                                if narrow {
-                                    24.
-                                } else {
-                                    heading_size(width, 32.)
-                                },
-                            )),
-                    )
+                    .gap(wide_gap)
+                    .when(!review, |outer| {
+                        outer.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_3()
+                                .when(narrow && section.is_none(), |el| {
+                                    el.child(
+                                        self.back_settings_button("Library", true, palette, cx)
+                                            .flex_none(),
+                                    )
+                                })
+                                .child(self.heading(
+                                    section.map_or("Settings", SettingsSection::label),
+                                    if narrow {
+                                        24.
+                                    } else {
+                                        heading_size(width, 32.)
+                                    },
+                                ))
+                                .when(narrow && section.is_some(), |el| {
+                                    el.child(
+                                        self.back_settings_button("Settings", true, palette, cx)
+                                            .flex_none(),
+                                    )
+                                }),
+                        )
+                    })
                     .child(panel),
             )
     }
@@ -319,8 +428,8 @@ impl Desktop {
         let themes = segments(palette).children(
             [
                 (Theme::System, "System"),
-                (Theme::Light, "Light"),
-                (Theme::Dark, "Dark"),
+                (Theme::Light, "Yard · light"),
+                (Theme::Dark, "Depot · dark"),
             ]
             .into_iter()
             .enumerate()
@@ -362,10 +471,14 @@ impl Desktop {
                             } else {
                                 palette.chrome
                             })
-                            .child(div().flex().w_full().gap(px(2.)).children((0..9).map(
+                            .child(div().flex().w_full().gap(px(2.)).children((0..10).map(
                                 |piece| {
                                     div().flex_1().h(px(10.)).rounded(px(2.)).bg(
-                                        if matches!(piece, 2 | 5 | 7) {
+                                        if [0b0110100000, 0b0010011000, 0b1011000000, 0b1000010010]
+                                            [i]
+                                            & (1 << piece)
+                                            != 0
+                                        {
                                             palette.field
                                         } else {
                                             swatch.accent
@@ -394,41 +507,57 @@ impl Desktop {
                 .into_iter()
                 .enumerate()
                 .map(|(i, (compact, label))| {
-                    segment(("row-spacing", i), label, prefs.compact == compact, palette).on_click(
-                        cx.listener(move |view, _, _, cx| {
+                    segment(("row-spacing", i), label, false, palette)
+                        .when(prefs.compact == compact, |el| {
+                            el.bg(palette.field)
+                                .text_color(palette.ink)
+                                .font_weight(FontWeight::BOLD)
+                        })
+                        .on_click(cx.listener(move |view, _, _, cx| {
                             view.preferences.compact = compact;
                             view.save_preferences(cx);
-                        }),
-                    )
+                        }))
                 }),
         );
         div()
             .flex()
             .flex_col()
-            .gap_3()
+            .gap(px(if narrow_settings(window) { 12. } else { 24. }))
             .child(
                 settings_card(palette)
-                    .child(self.heading("Mode", 19.))
+                    .child(settings_heading("monitor", "Mode", palette))
                     .child(themes),
             )
             .child(
                 settings_card(palette)
-                    .child(self.heading("Accent", 19.))
-                    .child(quiet(
-                        "Used for primary actions and keyboard focus.",
-                        palette,
-                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(settings_heading("palette", "Accent", palette))
+                            .child(quiet(
+                                "Used for primary actions and keyboard focus.",
+                                palette,
+                            )),
+                    )
                     .child(palettes),
             )
             .child(
                 div()
                     .grid()
                     .grid_cols(if narrow_settings(window) { 1 } else { 2 })
-                    .gap_3()
+                    .gap(px(24.))
                     .child(
                         settings_card(palette)
-                            .child(self.heading("Row spacing", 19.))
-                            .child(spacing),
+                            .child(settings_heading("list-minus", "Row spacing", palette))
+                            .child(spacing)
+                            .child(quiet(
+                                "Compact fits more transfers in the library.",
+                                palette,
+                            )),
                     )
                     .child(
                         settings_card(palette)
@@ -471,43 +600,42 @@ impl Desktop {
         let folder = prefs.download_folder();
         let edited_folder = self.default_folder_field.read(cx).text.as_str()
             != folder.as_deref().and_then(Path::to_str).unwrap_or_default();
+        let can_save =
+            edited_folder && absolute_folder(&self.default_folder_field.read(cx).text).is_some();
+        let narrow = window.viewport_size().width < px(880.);
         let folder_controls = Palette {
             interactive: palette.interactive && !self.folder_saving,
             ..palette
         };
         settings_card(palette)
-            .child(self.heading("Default save folder", 19.))
+            .child(settings_heading(
+                "folder-open",
+                "Default save folder",
+                palette,
+            ))
             .child(
                 div()
                     .flex()
-                    .flex_col()
                     .gap_2()
+                    .when(narrow, |el| el.flex_col())
                     .child(
-                        quiet(
-                            folder.as_ref().map_or_else(
-                                || "No folder is set".into(),
-                                |folder| format!("Saved folder: {}", folder.display()),
-                            ),
+                        self.input(
+                            "default-folder-frame",
+                            &self.default_folder_field,
                             palette,
+                            !folder_controls.interactive,
+                            window,
+                            cx,
                         )
-                        .font_family(super::MONO_FONT),
+                        .flex_1()
+                        .min_w_0()
+                        .font_family(MONO_FONT)
+                        .rounded(px(12.)),
                     )
-                    .child(self.input(
-                        "default-folder-frame",
-                        &self.default_folder_field,
-                        palette,
-                        !folder_controls.interactive,
-                        window,
-                        cx,
-                    ))
-                    .child(quiet(
-                        "You can choose a different folder for each torrent.",
-                        palette,
-                    ))
                     .child(
                         div()
                             .flex()
-                            .flex_wrap()
+                            .flex_none()
                             .gap_2()
                             .child(
                                 button(
@@ -516,6 +644,7 @@ impl Desktop {
                                     folder_controls,
                                     false,
                                 )
+                                .when(narrow, |el| el.flex_1())
                                 .on_click(cx.listener(
                                     |view, _, window, cx| {
                                         if !view.folder_saving {
@@ -524,52 +653,60 @@ impl Desktop {
                                     },
                                 )),
                             )
-                            .when(edited_folder, |el| {
-                                el.child(
-                                    button(
-                                        "apply-default-folder",
-                                        "Save Folder",
-                                        folder_controls,
-                                        true,
-                                    )
-                                    .on_click(cx.listener(
-                                        |view, _, _, cx| {
-                                            let folder = absolute_folder(
-                                                &view.default_folder_field.read(cx).text,
+                            .child(
+                                button(
+                                    "apply-default-folder",
+                                    "Save Folder",
+                                    Palette {
+                                        interactive: folder_controls.interactive && can_save,
+                                        ..palette
+                                    },
+                                    can_save,
+                                )
+                                .when(narrow, |el| el.flex_1())
+                                .on_click(cx.listener(
+                                    |view, _, _, cx| {
+                                        let folder = absolute_folder(
+                                            &view.default_folder_field.read(cx).text,
+                                        );
+                                        if let Some(folder) = folder {
+                                            view.save_default_folder(Some(folder), cx);
+                                        } else {
+                                            view.folder_error = Some(
+                                                "Choose a folder or enter an absolute path".into(),
                                             );
-                                            if let Some(folder) = folder {
-                                                view.save_default_folder(Some(folder), cx);
-                                            } else {
-                                                view.folder_error = Some(
-                                                    "Choose a folder or enter an absolute path"
-                                                        .into(),
-                                                );
-                                                cx.notify();
-                                            }
-                                        },
-                                    )),
-                                )
-                            })
-                            .when(prefs.default_folder.is_some(), |el| {
-                                el.child(
-                                    button(
-                                        "reset-default-folder",
-                                        "Use Downloads",
-                                        folder_controls,
-                                        false,
-                                    )
-                                    .on_click(cx.listener(
-                                        |view, _, _, cx| {
-                                            view.save_default_folder(None, cx);
-                                        },
-                                    )),
-                                )
-                            }),
-                    )
-                    .when_some(self.folder_error.as_ref(), |el, error| {
-                        el.child(quiet(error.clone(), palette).text_color(palette.danger))
+                                            cx.notify();
+                                        }
+                                    },
+                                )),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(quiet("Choose a different folder for any torrent.", palette))
+                    .when(prefs.default_folder.is_some(), |el| {
+                        el.child(
+                            button(
+                                "reset-default-folder",
+                                "Use Downloads",
+                                folder_controls,
+                                false,
+                            )
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.save_default_folder(None, cx);
+                            })),
+                        )
                     }),
             )
+            .when_some(self.folder_error.as_ref(), |el, error| {
+                el.child(quiet(error.clone(), palette).text_color(palette.danger))
+            })
     }
 
     fn magnet_settings(&self, palette: Palette, narrow: bool, cx: &Context<Self>) -> Div {
@@ -627,7 +764,7 @@ impl Desktop {
             }
         };
         settings_card(palette)
-            .child(self.heading("When you add a magnet", 19.))
+            .child(settings_heading("magnet", "When you add a magnet", palette))
             .child(settings_caption("BEFORE ADDING", palette))
             .child(
                 options().children(
@@ -690,167 +827,190 @@ impl Desktop {
             )
     }
 
-    fn transfer_limits(&self, palette: Palette, cx: &Context<Self>) -> Div {
-        let limits = self.management.limits;
-        let count = |value: u32| {
-            if value == 0 {
-                "Unlimited".into()
-            } else {
-                value.to_string()
-            }
+    fn settings_fields(
+        &self,
+        form: SettingsForm,
+        fields: &[usize],
+        columns: u16,
+        palette: Palette,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
+        let Some(editor) = &self.settings_forms[form as usize] else {
+            return div();
         };
-        let cap = |value| {
-            if value == 0 {
-                "Unlimited".into()
-            } else {
-                format!("{} KiB/s", speed_text(value))
-            }
-        };
-        settings_card(palette)
-            .child(self.heading("Transfer limits", 19.))
-            .child(
-                div().grid().grid_cols(2).gap_2().children(
-                    [
-                        ("Download cap", cap(limits.bandwidth.download)),
-                        ("Upload cap", cap(limits.bandwidth.upload)),
-                        ("Active downloads", count(limits.downloads)),
-                        ("Active seeds", count(limits.seeds)),
-                        (
-                            "Seeding ratio goal",
-                            if limits.seed_ratio == 0 {
-                                "Off".into()
-                            } else {
-                                ratio_text(limits.seed_ratio)
-                            },
-                        ),
-                    ]
-                    .map(|(label, value)| {
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(quiet(label, palette))
-                            .child(
-                                field_box(palette)
-                                    .font_family(MONO_FONT)
-                                    .text_sm()
-                                    .child(value),
-                            )
-                    }),
-                ),
-            )
-            .child(
-                div().child(
-                    button("edit-limits", "Edit Limits…", palette, false)
-                        .on_click(cx.listener(|view, _, window, cx| view.edit_library(window, cx))),
-                ),
-            )
+        div()
+            .grid()
+            .grid_cols(columns)
+            .gap_3()
+            .children(fields.iter().map(|&index| {
+                let (label, field) = &editor.fields[index];
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .min_w_0()
+                    .text_size(px(13.))
+                    .child(*label)
+                    .child(
+                        self.input(
+                            ("settings-input", form as usize * 8 + index),
+                            field,
+                            palette,
+                            editor.busy() || !palette.interactive,
+                            window,
+                            cx,
+                        )
+                        .rounded(px(12.))
+                        .font_family(MONO_FONT),
+                    )
+            }))
     }
 
-    fn network_settings(&self, palette: Palette, cx: &Context<Self>) -> Div {
+    fn settings_save(
+        &self,
+        form: SettingsForm,
+        label: &'static str,
+        palette: Palette,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let saving = self.settings_forms[form as usize]
+            .as_ref()
+            .is_some_and(|form| form.saving);
+        let enabled = palette.interactive
+            && self.settings_forms[form as usize]
+                .as_ref()
+                .is_some_and(|form| !form.busy())
+            && !self.settings_forms.iter().flatten().any(|form| form.saving);
+        button(
+            ("settings-save", form as usize),
+            if saving { "Saving…" } else { label },
+            Palette {
+                interactive: enabled,
+                ..palette
+            },
+            true,
+        )
+        .when(enabled, |el| {
+            el.on_click(cx.listener(move |view, _, _, cx| {
+                if !view.settings_forms.iter().flatten().any(|form| form.saving)
+                    && let Some(editor) = view.settings_forms[form as usize]
+                        .as_mut()
+                        .filter(|editor| !editor.busy())
+                {
+                    editor.save(&view.commands, cx);
+                }
+            }))
+        })
+    }
+
+    fn settings_form_error(&self, form: SettingsForm, palette: Palette) -> Option<Div> {
+        self.settings_forms[form as usize]
+            .as_ref()
+            .and_then(|editor| editor.error.clone())
+            .map(|error| quiet(error, palette).text_color(palette.danger))
+    }
+
+    fn transfer_limits(&self, palette: Palette, window: &Window, cx: &Context<Self>) -> Div {
+        let columns = if window.viewport_size().width >= px(1180.) {
+            5
+        } else {
+            2
+        };
+        settings_card(palette)
+            .child(settings_heading("tuning-2", "Transfer limits", palette))
+            .child(self.settings_fields(
+                SettingsForm::Limits,
+                &[2, 3, 0, 1, 4],
+                columns,
+                palette,
+                window,
+                cx,
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(quiet(
+                        "Set 0 for unlimited, or to turn off the ratio goal.",
+                        palette,
+                    ))
+                    .child(self.settings_save(SettingsForm::Limits, "Save limits", palette, cx)),
+            )
+            .children(self.settings_form_error(SettingsForm::Limits, palette))
+    }
+
+    fn network_settings(&self, palette: Palette, window: &Window, cx: &Context<Self>) -> Div {
         let saved = &self.management.network;
         let active = &self.management.active_network;
         let suspended = self.management.network_restart_required;
-        settings_card(palette)
-            .child(self.heading("Connection route", 19.))
-            .when(self.management_loaded, |el| {
-                el.child(detail("Saved route", network_route_text(saved), palette))
-                    .child(detail(
-                        "Current route",
-                        if suspended {
-                            format!("Suspended · {} at startup", network_route_text(active))
-                        } else if self.management.network_problem.is_some() {
-                            format!("Unavailable · {}", network_route_text(active))
-                        } else {
-                            network_route_text(active)
-                        },
-                        palette,
-                    ))
-                    .child(detail(
-                        "Saved listening port",
-                        if saved.listen_port == 0 {
-                            "Automatic".into()
-                        } else {
-                            saved.listen_port.to_string()
-                        },
-                        palette,
-                    ))
-                    .child(detail(
-                        "Saved peer connection limit",
-                        saved.connections.to_string(),
-                        palette,
-                    ))
-                    .when(suspended || saved != active, |el| {
-                        el.child(
-                            div()
-                                .rounded(px(12.))
-                                .p_3()
-                                .bg(palette.tile_colors[0].0)
-                                .text_sm()
-                                .text_color(palette.danger)
-                                .child("Restart Fero to apply saved network settings."),
-                        )
-                    })
-            })
-            .child(
-                div().child(
-                    button(
-                        "edit-network",
-                        "Edit Network…",
-                        Palette {
-                            interactive: palette.interactive && self.management_loaded,
-                            ..palette
-                        },
-                        false,
-                    )
-                    .when(self.management_loaded, |button| {
-                        button.on_click(
-                            cx.listener(|view, _, window, cx| view.edit_network(window, cx)),
-                        )
-                    }),
-                ),
-            )
+        let form = SettingsForm::Route;
+        let editor = self.settings_forms[form as usize].as_ref();
+        let route = match editor.map(|editor| &editor.target) {
+            Some(EditTarget::Network(route)) => *route,
+            _ => NetworkRoute::from_settings(saved),
+        };
+        let fields: Vec<_> = [2, 3, 4, 0, 1]
+            .into_iter()
+            .filter(|&i| route.shows_field(i))
+            .collect();
+        let busy = editor.is_none_or(Editor::busy);
+        div().flex().flex_col().gap(px(20.))
+            .child(quiet("How Fero reaches peers, trackers and feeds, and whether a browser on your network can control it.", palette).max_w(px(540.)))
+            .when(suspended || saved != active, |el| el.child(
+                div().rounded(px(16.)).p_4().bg(palette.tile_colors[2].0)
+                    .child(icon_label("clock-circle", "Restart Fero to apply saved network settings", palette.ink).font_weight(FontWeight::BOLD))
+                    .child(quiet(format!("Saved {} · Active at startup {}. {}", network_route_text(saved), network_route_text(active), if suspended { "Transfers stay paused until you restart." } else { "Restart to apply the saved values." }), palette))))
+            .child(div().flex().flex_col().gap_3().pt_3()
+                .child(settings_heading("global", "Connection route", palette))
+                .child(segments(palette).max_w(px(300.)).children(
+                    [NetworkRoute::Direct, NetworkRoute::Socks5, NetworkRoute::Vpn].into_iter().enumerate().map(|(i, option)| {
+                        segment(("network-route", i), option.label(), route == option, Palette { interactive: palette.interactive && !busy, ..palette })
+                            .when(!busy, |el| el.on_click(cx.listener(move |view, _, _, cx| {
+                                if let Some(editor) = view.settings_forms[form as usize].as_mut().filter(|editor| !editor.busy()) {
+                                    editor.target = EditTarget::Network(option);
+                                    editor.error = None;
+                                    cx.notify();
+                                }
+                            })))
+                    })))
+                .child(self.settings_fields(form, &fields, if window.viewport_size().width >= px(1110.) { fields.len() as u16 } else { 2 }, palette, window, cx))
+                .when_some(self.management.network_problem.as_ref(), |el, error| el.child(quiet(error.clone(), palette).text_color(palette.danger)))
+                .child(div().flex().flex_wrap().items_center().justify_between().gap_2()
+                    .child(quiet("Fero pauses transfers instead of falling back if the selected route becomes unavailable. Port 0 is automatic.", palette))
+                    .child(self.settings_save(form, "Save route", palette, cx)))
+                .children(self.settings_form_error(form, palette)))
     }
 
     fn watched_folders(&self, palette: Palette, cx: &Context<Self>) -> Div {
         settings_card(palette)
-            .child(self.heading("Watched folders", 21.))
+            .child(div().flex().flex_wrap().items_center().justify_between().gap_2()
+                .child(settings_heading("folder-open", "Watched folders", palette))
+                .when(self.management_loaded, |el| el.child(button("choose-watch-folders", if self.management.watch_folders.is_empty() { "Add folder…" } else { "Change folders…" }, palette, false)
+                    .on_click(cx.listener(|view, _, window, cx| view.pick_path(Picker::WatchFolders, window, cx))))))
                             .child(quiet(
                                 "Fero imports torrent files into your default save folder and follows your start-paused setting.",
                                 palette,
                             ))
                             .children(self.management.watch_folders.iter().map(|path| {
-                                field_box(palette).font_family(MONO_FONT).text_sm()
-                                    .child(path.display().to_string())
+                                 div().flex().items_center().gap_2().rounded(px(12.)).bg(palette.paper).px_3().py_2()
+                                     .child(icon("folder-open", palette.quiet, 15.))
+                                     .child(div().font_family(MONO_FONT).text_sm().min_w_0().truncate().child(path.display().to_string()))
                             }))
                             .when_some(self.management.watch_problem.as_ref(), |el, error| {
                                 el.child(quiet(error.clone(), palette).text_color(palette.danger))
                             })
-                            .when(self.management_loaded, |el| {
-                                el.child(
-                                    div().flex().flex_wrap().gap_2().child(
-                                        button(
-                                            "choose-watch-folders",
-                                            if self.management.watch_folders.is_empty() {
-                                                "Choose Watch Folders…"
-                                            } else {
-                                                "Change Watch Folders…"
-                                            },
-                                            palette,
-                                            false,
-                                        )
-                                            .on_click(cx.listener(|view, _, window, cx| {
-                                                view.pick_path(Picker::WatchFolders, window, cx);
-                                            })),
-                                    )
-                                    .when(!self.management.watch_folders.is_empty(), |el| {
-                                        el.child(
+                             .when(self.management_loaded && !self.management.watch_folders.is_empty(), |el| {
+                                 el.child(
+                                     div().flex().justify_end().child(
                                             button("clear-watch-folders", "Clear Watch Folders", palette, false)
                                                 .on_click(cx.listener(|view, _, _, cx| {
                                                     view.send(Command::SaveWatchFolders(Vec::new()), cx);
                                                 })),
-                                        )
-                                    }),
+                                         ),
                                 )
                             })
     }
@@ -860,50 +1020,213 @@ impl Desktop {
             interactive: palette.interactive && !self.migration_importing,
             ..palette
         };
-        settings_card(palette)
-            .child(self.heading("Import from qBittorrent", 21.))
-            .child(quiet(
-                "Choose a profile folder containing torrents.db or a BT_backup directory. Fero imports selected transfers paused and checks existing files.",
-                palette,
-            ))
-            .child(div().child(
-                button("choose-qbit-profile", "Choose qBittorrent Profile…", controls, false)
-                    .when(controls.interactive, |el| el.on_click(cx.listener(|view, _, window, cx| {
-                        view.pick_path(Picker::QbitProfile, window, cx);
-                    }))),
-            ))
-            .when_some(self.migration.as_ref(), |el, preview| {
-                let can_import = controls.interactive && !self.migration_selected.is_empty();
-                el.child(self.heading("Review transfers", 18.))
-                    .child(field_box(palette).child(quiet(format!(
-                        "{} torrents · {} selected · {} duplicates · {} missing paths",
-                        preview.items.len(),
-                        self.migration_selected.len(),
-                        preview.items.iter().filter(|item| item.duplicate).count(),
-                        preview.items.iter().filter(|item| item.missing).count(),
-                    ), palette)))
-                    .child(quiet("Everything imports paused. Fero checks existing data before you resume.", palette))
-                    .when(!self.migration_invalid.is_empty(), |el| {
-                        el.child(quiet("Correct or skip the marked destinations to continue.", palette).text_color(palette.danger))
+        let steps = |active| {
+            div().flex().flex_wrap().gap_2().children(
+                ["1 Choose", "2 Review", "3 Import"]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, label)| {
+                        div()
+                            .rounded_full()
+                            .px_3()
+                            .py_2()
+                            .text_size(px(13.))
+                            .bg(if index == active {
+                                palette.accent
+                            } else {
+                                palette.rail
+                            })
+                            .text_color(if index == active {
+                                palette.on_accent
+                            } else {
+                                palette.quiet
+                            })
+                            .child(label)
+                    }),
+            )
+        };
+        let Some(preview) = &self.migration else {
+            return settings_card(palette)
+                .child(settings_heading("import", "Bring over a qBittorrent library", palette))
+                .child(steps(0))
+                .child(quiet("Choose a profile folder containing torrents.db or a BT_backup directory. Fero imports selected transfers paused and checks existing files.", palette))
+                .child(div().child(button("choose-qbit-profile", "Choose qBittorrent Profile…", controls, true)
+                    .on_click(cx.listener(|view, _, window, cx| view.pick_path(Picker::QbitProfile, window, cx)))));
+        };
+        let wide = window.viewport_size().width >= px(880.);
+        let selected = self.migration_selected.len();
+        let can_import = controls.interactive && selected != 0;
+        let duplicates = preview.items.iter().filter(|item| item.duplicate).count();
+        let problems = preview
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(index, item)| {
+                !item.duplicate
+                    && (item.missing
+                        || item.bytes.is_empty()
+                        || self.migration_invalid.contains(index))
+            })
+            .count();
+        div()
+            .flex()
+            .flex_col()
+            .gap_5()
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_end()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(settings_caption("SETTINGS · IMPORT LIBRARY", palette))
+                            .child(self.heading(
+                                "Bring over a qBittorrent library",
+                                if wide { 32. } else { 24. },
+                            )),
+                    )
+                    .child(steps(if self.migration_importing { 2 } else { 1 })),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .when_some(preview.items.first(), |el, item| {
+                        el.child(
+                            div()
+                                .max_w_full()
+                                .truncate()
+                                .rounded(px(12.))
+                                .bg(palette.rail)
+                                .px_3()
+                                .py_2()
+                                .text_xs()
+                                .font_family(MONO_FONT)
+                                .child(format!("{} · read-only", item.source.display())),
+                        )
+                    })
+                    .children(
+                        [
+                            (format!("{} found", preview.items.len()), palette.ink),
+                            (
+                                format!("{duplicates} already in Fero · skipped"),
+                                palette.seed,
+                            ),
+                            (format!("{problems} with problems"), palette.danger),
+                        ]
+                        .map(|(label, color)| {
+                            div()
+                                .rounded_full()
+                                .px_3()
+                                .py_2()
+                                .bg(palette.rail)
+                                .text_xs()
+                                .text_color(color)
+                                .child(label)
+                        }),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .rounded(px(20.))
+                    .overflow_hidden()
+                    .bg(palette.rail)
+                    .when(wide, |el| {
+                        el.child(
+                            div()
+                                .flex()
+                                .gap_3()
+                                .pl(px(52.))
+                                .pr_3()
+                                .py_3()
+                                .child(settings_caption("NAME", palette).flex_1().min_w_0())
+                                .child(settings_caption("CATEGORY", palette).w(relative(0.14)))
+                                .child(settings_caption("DESTINATION", palette).w(relative(0.30)))
+                                .child(settings_caption("STATUS", palette).w(relative(0.23))),
+                        )
                     })
                     .children(preview.items.iter().enumerate().map(|(index, item)| {
-                        self.import_row(index, item, controls, window, cx)
-                    }))
-                    .child(div().child(button(
-                        "import-qbit",
-                        if self.migration_importing { "Importing…" } else { "Import selected paused" },
-                        Palette { interactive: can_import, ..palette },
-                        can_import,
-                    ).when(can_import, |el| el.on_click(cx.listener(|view, _, _, cx| {
-                        view.import_selected(cx);
-                    })))))
+                        self.import_row(index, item, wide, controls, window, cx)
+                    })),
+            )
+            .when(!self.migration_invalid.is_empty(), |el| {
+                el.child(
+                    quiet(
+                        "Correct or skip the marked destinations to continue.",
+                        palette,
+                    )
+                    .text_color(palette.danger),
+                )
             })
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(quiet(
+                        "Everything imports paused. Fero checks existing data before you resume.",
+                        palette,
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(button("import-back", "← Back", controls, false).on_click(
+                                cx.listener(|view, _, _, cx| {
+                                    view.migration = None;
+                                    view.migration_selected.clear();
+                                    view.migration_destinations.clear();
+                                    view.migration_invalid.clear();
+                                    view.settings_scroll.set_offset(Point::default());
+                                    cx.notify();
+                                }),
+                            ))
+                            .child(
+                                button(
+                                    "import-qbit",
+                                    if self.migration_importing {
+                                        "Importing…".into()
+                                    } else {
+                                        format!(
+                                            "Import {selected} {}",
+                                            if selected == 1 {
+                                                "transfer"
+                                            } else {
+                                                "transfers"
+                                            }
+                                        )
+                                    },
+                                    Palette {
+                                        interactive: can_import,
+                                        ..palette
+                                    },
+                                    can_import,
+                                )
+                                .when(can_import, |el| {
+                                    el.on_click(
+                                        cx.listener(|view, _, _, cx| view.import_selected(cx)),
+                                    )
+                                }),
+                            ),
+                    ),
+            )
     }
 
     fn import_row(
         &self,
         index: usize,
         item: &fero::MigrationItem,
+        wide: bool,
         palette: Palette,
         window: &Window,
         cx: &Context<Self>,
@@ -921,86 +1244,125 @@ impl Desktop {
         } else {
             ("Ready · will verify", palette.download)
         };
+        let available = !item.duplicate && !item.bytes.is_empty();
+        let name = item
+            .torrent
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
         div()
             .flex()
-            .flex_col()
-            .gap_2()
-            .p_3()
-            .rounded(px(14.))
-            .bg(if invalid {
-                palette.tile_colors[0].0
-            } else {
-                palette.chrome
-            })
-            .child(
-                div().text_sm().font_weight(FontWeight::SEMIBOLD).child(
-                    item.torrent
-                        .file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .into_owned(),
-                ),
+            .gap_3()
+            .px_3()
+            .py_2()
+            .min_w_0()
+            .when(!wide, |el| el.flex_col())
+            .when(wide, |el| el.items_center())
+            .when(
+                !item.duplicate && (invalid || item.missing || item.bytes.is_empty()),
+                |el| el.bg(palette.tile_colors[0].0),
             )
-            .when(!item.category.is_empty(), |el| {
-                el.child(quiet(item.category.clone(), palette))
-            })
-            .when(!item.tags.is_empty(), |el| {
-                el.child(quiet(item.tags.clone(), palette))
-            })
-            .child(quiet(status, palette).text_color(status_color))
-            .when(!item.duplicate && !item.bytes.is_empty(), |el| {
-                el.child(
-                    checkbox(
-                        ("migration-select", index),
-                        "Import this transfer",
-                        self.migration_selected.contains(&index),
-                        palette,
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .min_w_0()
+                    .flex_1()
+                    .child(
+                        div()
+                            .w(px(if wide { 28. } else { 142. }))
+                            .flex_none()
+                            .children(available.then(|| {
+                                checkbox(
+                                    ("migration-select", index),
+                                    if wide { "" } else { "Import this transfer" },
+                                    self.migration_selected.contains(&index),
+                                    palette,
+                                )
+                                .when(palette.interactive, |el| {
+                                    el.on_click(cx.listener(move |view, _, _, cx| {
+                                        if !view.migration_selected.remove(&index) {
+                                            view.migration_selected.insert(index);
+                                        }
+                                        view.migration_invalid.remove(&index);
+                                        cx.notify();
+                                    }))
+                                })
+                            })),
                     )
-                    .when(palette.interactive, |el| {
-                        el.on_click(cx.listener(move |view, _, _, cx| {
-                            if !view.migration_selected.remove(&index) {
-                                view.migration_selected.insert(index);
-                            }
-                            view.migration_invalid.remove(&index);
-                            cx.notify();
-                        }))
-                    }),
-                )
-                .child(self.input(
-                    ("migration-destination", index),
-                    destination,
-                    palette,
-                    !palette.interactive,
-                    window,
-                    cx,
-                ))
-                .child(
-                    div().child(
-                        button(
-                            ("migration-pick-folder", index),
-                            "Choose folder…",
-                            palette,
-                            false,
-                        )
-                        .when(palette.interactive, |el| {
-                            el.on_click(cx.listener(move |view, _, window, cx| {
-                                view.migration_picker =
-                                    Some((index, view.migration_destinations[&index].clone()));
-                                view.pick_path(Picker::MigrationDestination, window, cx);
-                            }))
-                        }),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(div().truncate().child(name))
+                            .when(!item.tags.is_empty(), |el| {
+                                el.child(
+                                    quiet(item.tags.clone(), palette)
+                                        .font_family(MONO_FONT)
+                                        .truncate(),
+                                )
+                            }),
                     ),
+            )
+            .child(
+                quiet(
+                    if item.category.is_empty() {
+                        "—".into()
+                    } else {
+                        item.category.clone()
+                    },
+                    palette,
                 )
-                .when(invalid, |el| {
-                    el.child(
-                        quiet(
-                            "Folder unavailable — choose another folder or skip this transfer.",
+                .when(wide, |el| el.w(relative(0.14)).flex_none())
+                .truncate(),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .when(wide, |el| el.w(relative(0.30)).flex_none())
+                    .child(
+                        self.input(
+                            ("migration-destination", index),
+                            destination,
                             palette,
+                            !available || !palette.interactive,
+                            window,
+                            cx,
                         )
-                        .text_color(palette.danger),
-                    )
-                })
-            })
+                        .rounded(px(10.))
+                        .font_family(MONO_FONT),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .when(wide, |el| el.w(relative(0.23)).flex_none())
+                    .child(quiet(status, palette).text_color(status_color))
+                    .when(available, |el| {
+                        el.child(
+                            button(
+                                ("migration-pick-folder", index),
+                                "Choose folder…",
+                                palette,
+                                false,
+                            )
+                            .when(palette.interactive, |el| {
+                                el.on_click(cx.listener(move |view, _, window, cx| {
+                                    view.migration_picker =
+                                        Some((index, view.migration_destinations[&index].clone()));
+                                    view.pick_path(Picker::MigrationDestination, window, cx);
+                                }))
+                            }),
+                        )
+                    }),
+            )
     }
 
     fn import_selected(&mut self, cx: &mut Context<Self>) {
@@ -1025,58 +1387,125 @@ impl Desktop {
         }
     }
 
-    fn rss_settings(&self, palette: Palette, cx: &Context<Self>) -> Div {
+    fn rss_settings(&self, palette: Palette, window: &Window, cx: &Context<Self>) -> Div {
+        let form = SettingsForm::Rss;
+        let editor = self.settings_forms[form as usize].as_ref();
+        let selected = match editor.map(|editor| &editor.target) {
+            Some(EditTarget::Feed(url)) => url.as_str(),
+            _ => "",
+        };
+        let interactive = palette.interactive && editor.is_some_and(|editor| !editor.busy());
+        let controls = Palette {
+            interactive,
+            ..palette
+        };
         settings_card(palette)
-            .child(self.heading("RSS subscriptions", 21.))
-            .children(
-                self.management
-                    .subscriptions
-                    .iter()
-                    .enumerate()
-                    .map(|(index, feed)| {
-                        let edit = feed.url.clone();
-                        let remove = edit.clone();
+            .child(settings_heading("rss", "RSS subscriptions", palette))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .children(self.management.subscriptions.iter().enumerate().map(
+                        |(index, feed)| {
+                            let url = feed.url.clone();
+                            button(
+                                ("select-feed", index),
+                                div().max_w(px(260.)).truncate().child(url.clone()),
+                                controls,
+                                url == selected,
+                            )
+                            .on_click(cx.listener(
+                                move |view, _, _, cx| {
+                                    view.settings_forms[form as usize] =
+                                        Some(view.feed_editor(Some(url.clone()), cx));
+                                    cx.notify();
+                                },
+                            ))
+                        },
+                    ))
+                    .child(button("add-feed", "+ Add feed", controls, false).on_click(
+                        cx.listener(move |view, _, _, cx| {
+                            view.settings_forms[form as usize] = Some(view.feed_editor(None, cx));
+                            cx.notify();
+                        }),
+                    )),
+            )
+            .child(self.settings_fields(form, &[0], 1, palette, window, cx))
+            .child(self.settings_fields(
+                form,
+                &[1, 2],
+                if narrow_settings(window) { 1 } else { 2 },
+                palette,
+                window,
+                cx,
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(
+                        button(
+                            "feed-preview",
+                            if editor.is_some_and(|editor| editor.previewing) {
+                                "Fetching…"
+                            } else {
+                                "Preview Matches"
+                            },
+                            controls,
+                            false,
+                        )
+                        .on_click(cx.listener(|view, _, _, cx| view.preview_feed(cx))),
+                    )
+                    .child(self.settings_save(form, "Save feed", palette, cx))
+                    .when(!selected.is_empty(), |el| {
+                        let url = selected.to_owned();
+                        el.child(
+                            button("remove-feed", "Remove feed", controls, false).on_click(
+                                cx.listener(move |view, _, _, cx| {
+                                    view.send(Command::RemoveFeed(url.clone()), cx);
+                                    view.settings_forms[form as usize] =
+                                        Some(view.feed_editor(None, cx));
+                                    cx.notify();
+                                }),
+                            ),
+                        )
+                    }),
+            )
+            .when_some(
+                editor.and_then(|editor| editor.preview.as_ref()),
+                |el, items| {
+                    el.child(
                         div()
                             .flex()
                             .flex_col()
-                            .gap_2()
+                            .gap_1()
                             .rounded(px(14.))
-                            .bg(palette.chrome)
+                            .bg(palette.paper)
                             .p_3()
-                            .child(quiet(feed.url.clone(), palette).font_family(MONO_FONT))
-                            .child(
-                                div()
-                                    .flex()
-                                    .gap_2()
-                                    .child(
-                                        button(("edit-feed", index), "Edit…", palette, false)
-                                            .on_click(cx.listener(move |view, _, window, cx| {
-                                                view.edit_feed(Some(edit.clone()), window, cx)
-                                            })),
-                                    )
-                                    .child(
-                                        button(("remove-feed", index), "Remove", palette, false)
-                                            .on_click(cx.listener(move |view, _, _, cx| {
-                                                view.send(Command::RemoveFeed(remove.clone()), cx)
-                                            })),
-                                    ),
+                            .child(settings_caption("PREVIEW MATCHES", palette))
+                            .child(quiet(format!("{} matching items", items.len()), palette))
+                            .children(
+                                items
+                                    .iter()
+                                    .take(50)
+                                    .map(|item| div().text_sm().child(item.title.clone())),
                             )
-                    }),
+                            .when(items.len() > 50, |el| {
+                                el.child(quiet("Showing the first 50 matches.", palette))
+                            }),
+                    )
+                },
             )
-            .child(
-                div().flex().child(
-                    button("add-feed", "Add Subscription…", palette, false).on_click(
-                        cx.listener(|view, _, window, cx| view.edit_feed(None, window, cx)),
-                    ),
-                ),
-            )
+            .children(self.settings_form_error(form, palette))
     }
 
-    fn schedule_settings(&self, palette: Palette, cx: &Context<Self>) -> Div {
+    fn schedule_settings(&self, palette: Palette, window: &Window, cx: &Context<Self>) -> Div {
         use chrono::Timelike;
 
         settings_card(palette)
-            .child(self.heading("Bandwidth schedule", 21.))
+            .child(settings_heading("calendar", "Bandwidth schedule", palette))
             .when_some(self.management.bandwidth_schedule, |el, schedule| {
                 let hour =
                     |time: chrono::NaiveTime| time.num_seconds_from_midnight() as f32 / 86_400.;
@@ -1101,25 +1530,49 @@ impl Desktop {
                                 .left(relative(from))
                                 .w(relative(until - from))
                                 .bg(palette.accent)
+                                .overflow_hidden()
+                                .child(
+                                    gpui::canvas(
+                                        |_, _, _| (),
+                                        move |bounds, (), window, _| {
+                                            for x in (0..f32::from(bounds.size.width) as usize)
+                                                .step_by(8)
+                                            {
+                                                window.paint_quad(gpui::fill(
+                                                    gpui::Bounds::new(
+                                                        gpui::point(
+                                                            bounds.left() + px(x as f32),
+                                                            bounds.top(),
+                                                        ),
+                                                        gpui::size(px(2.), bounds.size.height),
+                                                    ),
+                                                    palette.select,
+                                                ));
+                                            }
+                                        },
+                                    )
+                                    .size_full(),
+                                )
                         })),
                 )
                 .child(div().flex().justify_between().children(
                     ["00", "06", "12", "18", "24"].map(|hour| settings_caption(hour, palette)),
                 ))
             })
+            .child(self.settings_fields(
+                SettingsForm::Schedule,
+                &[0, 1, 2, 3],
+                if window.viewport_size().width >= px(1080.) {
+                    4
+                } else {
+                    2
+                },
+                palette,
+                window,
+                cx,
+            ))
             .child(quiet(
-                self.management.bandwidth_schedule.map_or_else(
-                    || "Use different speed caps during a daily time window.".into(),
-                    |s| {
-                        format!(
-                            "Daily {}–{} · ↓ {} / ↑ {} KiB/s",
-                            s.start.format("%H:%M"),
-                            s.end.format("%H:%M"),
-                            speed_text(s.bandwidth.download),
-                            speed_text(s.bandwidth.upload)
-                        )
-                    },
-                ),
+                "Use local times (HH:MM). Overnight windows carry into the next day.",
                 palette,
             ))
             .child(
@@ -1127,24 +1580,41 @@ impl Desktop {
                     .flex()
                     .flex_wrap()
                     .gap_2()
-                    .child(
-                        button("edit-schedule", "Edit Schedule…", palette, false).on_click(
-                            cx.listener(|view, _, window, cx| view.edit_schedule(window, cx)),
-                        ),
-                    )
+                    .child(self.settings_save(SettingsForm::Schedule, "Save schedule", palette, cx))
                     .when(self.management.bandwidth_schedule.is_some(), |el| {
                         el.child(
-                            button("clear-schedule", "Clear Schedule", palette, false).on_click(
-                                cx.listener(|view, _, _, cx| view.send(Command::ClearSchedule, cx)),
-                            ),
+                            button(
+                                "clear-schedule",
+                                "Clear schedule",
+                                Palette {
+                                    interactive: palette.interactive
+                                        && !self.settings_forms[SettingsForm::Schedule as usize]
+                                            .as_ref()
+                                            .is_some_and(Editor::busy),
+                                    ..palette
+                                },
+                                false,
+                            )
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.send(Command::ClearSchedule, cx);
+                                if let Some(editor) =
+                                    &mut view.settings_forms[SettingsForm::Schedule as usize]
+                                {
+                                    editor.error = None;
+                                    for (_, field) in &editor.fields {
+                                        field.update(cx, |field, cx| field.set(String::new(), cx));
+                                    }
+                                }
+                            })),
                         )
                     }),
             )
+            .children(self.settings_form_error(SettingsForm::Schedule, palette))
     }
 
     fn startup_settings(&self, palette: Palette, cx: &Context<Self>) -> Div {
         settings_card(palette)
-            .child(self.heading("Background", 21.))
+            .child(settings_heading("clock-circle", "Background", palette))
             .child(quiet(
                 "Use Fero’s menu-bar or tray icon to reopen the window or quit.",
                 palette,
@@ -1160,26 +1630,32 @@ impl Desktop {
             })
     }
 
-    fn lan_settings(&self, palette: Palette, cx: &Context<Self>) -> Div {
-        settings_card(palette)
-            .child(self.heading("LAN access", 19.))
-            .child(
-                quiet(
-                    match (&self.web_settings, self.web_running) {
-                        (Some(settings), true) => {
-                            format!("https://{} · Username fero", settings.address)
-                        }
-                        (Some(_), false) => "Stopped. Check the address and TLS files.".into(),
-                        (None, _) => {
-                            "Access Fero over HTTPS from a browser on your local network.".into()
-                        }
-                    },
-                    palette,
-                )
-                .when(self.web_running, |el| {
-                    field_box(palette).child(el.font_family(MONO_FONT))
-                }),
-            )
+    fn lan_settings(&self, palette: Palette, window: &Window, cx: &Context<Self>) -> Div {
+        let form = SettingsForm::Lan;
+        let editable = palette.interactive
+            && self.settings_forms[form as usize]
+                .as_ref()
+                .is_some_and(|editor| !editor.busy());
+        let controls = Palette {
+            interactive: editable,
+            ..palette
+        };
+        let has_web = self.web_settings.is_some();
+        let columns = if narrow_settings(window) { 1 } else { 2 };
+        div().flex().flex_col().gap_3().pt_3()
+            .child(div().flex().items_center().justify_between().gap_2()
+                .child(settings_heading("wi-fi-router", "LAN access", palette))
+                .child(quiet(if self.web_running { "On" } else if has_web { "Stopped" } else { "Off" }, palette)
+                    .when(self.web_running, |el| el.text_color(palette.accent_ink))))
+            .child(self.settings_fields(form, &[0, 1], columns, palette, window, cx))
+            .child(self.settings_fields(form, &[2, 3], columns, palette, window, cx))
+            .when_some(self.web_settings.as_ref().filter(|_| self.web_running), |el, settings| {
+                el.child(div().rounded(px(16.)).bg(palette.rail).p_4().flex().flex_col().gap_1()
+                    .child(settings_caption("OPEN ON YOUR PHONE", palette))
+                    .child(div().font_family(MONO_FONT).text_color(palette.accent_ink).child(format!("https://{}", settings.address)))
+                    .child(quiet("Sign in as fero · password shown once", palette)))
+            })
+            .child(quiet("Use a browser-trusted certificate valid for this IP. Saving generates a new password.", palette))
             .when_some(self.web_password.as_ref(), |el, password| {
                 let password = password.clone();
                 let copy = password.clone();
@@ -1198,25 +1674,24 @@ impl Desktop {
                     .flex_wrap()
                     .gap_2()
                     .child(
-                        button(
-                            "edit-web",
-                            if self.web_settings.is_some() {
-                                "Edit / Reset Password…"
-                            } else {
-                                "Enable LAN Access…"
-                            },
-                            palette,
-                            false,
-                        )
-                        .on_click(cx.listener(|view, _, window, cx| view.edit_web(window, cx))),
+                        self.settings_save(form, if has_web { "Save & new password" } else { "Enable LAN access" }, palette, cx),
                     )
-                    .when(self.web_settings.is_some(), |el| {
-                        el.child(button("disable-web", "Disable", palette, false).on_click(
-                            cx.listener(|view, _, _, cx| view.send(Command::DisableWeb, cx)),
-                        ))
+                    .child(button("revert-web", "Revert", controls, false).on_click(cx.listener(move |view, _, _, cx| {
+                        view.settings_forms[form as usize] = Some(view.web_editor(cx));
+                        cx.notify();
+                    })))
+                    .when(has_web, |el| {
+                        el.child(button("disable-web", "Disable", controls, false).on_click(cx.listener(|view, _, _, cx| view.send(Command::DisableWeb, cx))))
                     }),
             )
+            .children(self.settings_form_error(form, palette))
     }
+}
+
+fn settings_heading(symbol: &'static str, label: &'static str, palette: Palette) -> Div {
+    icon_label(symbol, label, palette.ink)
+        .text_size(px(17.))
+        .font_weight(FontWeight::BOLD)
 }
 
 fn settings_card(palette: Palette) -> Div {
@@ -1225,7 +1700,7 @@ fn settings_card(palette: Palette) -> Div {
         .flex_col()
         .gap_3()
         .min_w_0()
-        .rounded(px(CARD_RADIUS))
+        .rounded(px(20.))
         .bg(palette.rail)
         .p(px(20.))
 }
@@ -1274,7 +1749,7 @@ fn segment(
         .child(label)
 }
 
-fn settings_switch(
+pub(super) fn settings_switch(
     id: impl Into<ElementId>,
     label: &'static str,
     enabled: bool,
@@ -1317,7 +1792,7 @@ fn settings_switch(
         )
 }
 
-fn network_route_text(network: &fero::NetworkSettings) -> String {
+pub(super) fn network_route_text(network: &fero::NetworkSettings) -> String {
     if let Some(proxy) = network.socks5 {
         format!("SOCKS5 · {proxy}")
     } else if !network.vpn_interface.is_empty() {

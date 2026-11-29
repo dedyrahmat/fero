@@ -1,6 +1,9 @@
 use super::*;
 use crate::ManagementEdit;
 use fero::{Bandwidth, LibraryLimits, NetworkSettings, Tracker, TransferOptions};
+use std::cell::Cell;
+use std::collections::BTreeSet;
+use std::rc::Rc;
 
 pub(super) enum EditTarget {
     Library,
@@ -20,7 +23,7 @@ pub(super) enum NetworkRoute {
 }
 
 impl NetworkRoute {
-    fn from_settings(network: &NetworkSettings) -> Self {
+    pub(super) fn from_settings(network: &NetworkSettings) -> Self {
         if network.socks5.is_some() {
             Self::Socks5
         } else if !network.vpn_interface.is_empty() {
@@ -30,7 +33,7 @@ impl NetworkRoute {
         }
     }
 
-    fn label(self) -> &'static str {
+    pub(super) fn label(self) -> &'static str {
         match self {
             Self::Direct => "Direct",
             Self::Socks5 => "SOCKS5",
@@ -38,7 +41,7 @@ impl NetworkRoute {
         }
     }
 
-    fn shows_field(self, index: usize) -> bool {
+    pub(super) fn shows_field(self, index: usize) -> bool {
         match index {
             0 | 1 => true,
             2 => self == Self::Socks5,
@@ -49,18 +52,19 @@ impl NetworkRoute {
 }
 
 pub(super) struct Editor {
-    target: EditTarget,
-    fields: Vec<(&'static str, Entity<TextField>)>,
+    pub(super) target: EditTarget,
+    pub(super) fields: Vec<(&'static str, Entity<TextField>)>,
     pub(super) saving: bool,
-    previewing: bool,
-    preview: Option<Vec<fero::FeedItem>>,
+    pub(super) previewing: bool,
+    pub(super) preview: Option<Vec<fero::FeedItem>>,
+    category_menu: bool,
     pub(super) error: Option<String>,
 }
 
 impl Desktop {
-    pub(super) fn edit_library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn library_editor(&self, cx: &mut Context<Self>) -> Editor {
         let limits = self.management.limits;
-        self.open_editor(
+        Editor::new(
             EditTarget::Library,
             [
                 (
@@ -89,23 +93,17 @@ impl Desktop {
                     ratio_text(limits.seed_ratio),
                 ),
             ],
-            window,
             cx,
-        );
+        )
     }
 
-    pub(super) fn edit_feed(
-        &mut self,
-        url: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn feed_editor(&self, url: Option<String>, cx: &mut Context<Self>) -> Editor {
         let subscription = self
             .management
             .subscriptions
             .iter()
             .find(|feed| Some(&feed.url) == url.as_ref());
-        self.open_editor(
+        Editor::new(
             EditTarget::Feed(url.clone().unwrap_or_default()),
             [
                 (
@@ -128,25 +126,24 @@ impl Desktop {
                         .unwrap_or_default(),
                 ),
             ],
-            window,
             cx,
-        );
+        )
     }
 
-    pub(super) fn edit_schedule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn schedule_editor(&self, cx: &mut Context<Self>) -> Editor {
         let schedule = self.management.bandwidth_schedule;
-        self.open_editor(
+        Editor::new(
             EditTarget::Schedule,
             [
                 (
-                    "Start (local time, HH:MM)",
+                    "From (local time)",
                     "22:00",
                     schedule
                         .map(|s| s.start.format("%H:%M").to_string())
                         .unwrap_or_default(),
                 ),
                 (
-                    "End (local time, HH:MM)",
+                    "Until (local time)",
                     "07:00",
                     schedule
                         .map(|s| s.end.format("%H:%M").to_string())
@@ -167,13 +164,17 @@ impl Desktop {
                         .unwrap_or_default(),
                 ),
             ],
-            window,
             cx,
-        );
+        )
     }
 
     pub(super) fn feed_preview(&mut self, result: Result<Vec<fero::FeedItem>, String>) {
-        if let Some(editor) = self.editor.as_mut().filter(|editor| editor.previewing) {
+        if let Some(editor) = self
+            .settings_forms
+            .iter_mut()
+            .flatten()
+            .find(|editor| editor.previewing)
+        {
             editor.previewing = false;
             match result {
                 Ok(items) => editor.preview = Some(items),
@@ -182,8 +183,13 @@ impl Desktop {
         }
     }
 
-    fn preview_feed(&mut self, cx: &mut Context<Self>) {
-        let Some(editor) = self.editor.as_mut() else {
+    pub(super) fn preview_feed(&mut self, cx: &mut Context<Self>) {
+        let Some(editor) = self
+            .settings_forms
+            .iter_mut()
+            .flatten()
+            .find(|editor| matches!(editor.target, EditTarget::Feed(_)) && !editor.busy())
+        else {
             return;
         };
         match editor.subscription(cx) {
@@ -198,15 +204,22 @@ impl Desktop {
         cx.notify();
     }
 
-    pub(super) fn edit_web(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn web_editor(&self, cx: &mut Context<Self>) -> Editor {
         let settings = self.web_settings.as_ref();
-        self.open_editor(
+        Editor::new(
             EditTarget::Web,
             [
                 (
-                    "LAN IP and port",
-                    "192.168.1.10:8443",
-                    settings.map(|s| s.address.to_string()).unwrap_or_default(),
+                    "Address on this computer",
+                    "192.168.1.10",
+                    settings
+                        .map(|s| s.address.ip().to_string())
+                        .unwrap_or_default(),
+                ),
+                (
+                    "Port",
+                    "8443",
+                    settings.map_or_else(|| "8443".into(), |s| s.address.port().to_string()),
                 ),
                 (
                     "Certificate PEM path",
@@ -223,9 +236,8 @@ impl Desktop {
                         .unwrap_or_default(),
                 ),
             ],
-            window,
             cx,
-        );
+        )
     }
 
     pub(super) fn edit_transfer(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
@@ -257,9 +269,9 @@ impl Desktop {
         );
     }
 
-    pub(super) fn edit_network(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn network_editor(&self, cx: &mut Context<Self>) -> Editor {
         let network = &self.management.network;
-        self.open_editor(
+        Editor::new(
             EditTarget::Network(NetworkRoute::from_settings(network)),
             [
                 (
@@ -290,9 +302,8 @@ impl Desktop {
                         .unwrap_or_default(),
                 ),
             ],
-            window,
             cx,
-        );
+        )
     }
 
     pub(super) fn edit_tracker(
@@ -325,30 +336,11 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let fields: Vec<_> = fields
-            .into_iter()
-            .map(|(label, placeholder, value)| {
-                (
-                    label,
-                    cx.new(|cx| {
-                        let mut field = TextField::new(placeholder, false, cx);
-                        field.set(value, cx);
-                        field
-                    }),
-                )
-            })
-            .collect();
-        if let Some((_, field)) = fields.first() {
+        let editor = Editor::new(target, fields, cx);
+        if let Some((_, field)) = editor.fields.first() {
             window.focus(&field.read(cx).focus);
         }
-        self.editor = Some(Editor {
-            target,
-            fields,
-            saving: false,
-            previewing: false,
-            preview: None,
-            error: None,
-        });
+        self.editor = Some(editor);
         cx.notify();
     }
 
@@ -363,9 +355,50 @@ impl Desktop {
     }
 
     pub(super) fn save_editor(&mut self, cx: &mut Context<Self>) {
-        let Some(editor) = self.editor.as_mut().filter(|editor| !editor.busy()) else {
+        if self.settings_forms.iter().flatten().any(|form| form.saving) {
             return;
-        };
+        }
+        if let Some(editor) = self.editor.as_mut().filter(|editor| !editor.busy()) {
+            editor.save(&self.commands, cx);
+        }
+    }
+}
+
+impl Editor {
+    fn new<const N: usize>(
+        target: EditTarget,
+        fields: [(&'static str, &'static str, String); N],
+        cx: &mut Context<Desktop>,
+    ) -> Self {
+        Self {
+            target,
+            fields: fields
+                .into_iter()
+                .map(|(label, placeholder, value)| {
+                    (
+                        label,
+                        cx.new(|cx| {
+                            let mut field = TextField::new(placeholder, false, cx);
+                            field.set(value, cx);
+                            field
+                        }),
+                    )
+                })
+                .collect(),
+            saving: false,
+            previewing: false,
+            preview: None,
+            category_menu: false,
+            error: None,
+        }
+    }
+
+    pub(super) fn save(
+        &mut self,
+        commands: &std::sync::mpsc::Sender<Command>,
+        cx: &mut Context<Desktop>,
+    ) {
+        let editor = self;
         let edit = (|| -> anyhow::Result<ManagementEdit> {
             let value = |i: usize| editor.fields[i].1.read(cx).text.trim();
             let bandwidth = |start| -> anyhow::Result<Bandwidth> {
@@ -376,11 +409,15 @@ impl Desktop {
             };
             Ok(match &editor.target {
                 EditTarget::Web => {
-                    let address = value(0)
+                    let ip = value(0)
                         .parse()
-                        .map_err(|_| anyhow::anyhow!("Enter a numeric LAN IP and port"))?;
-                    let certificate = PathBuf::from(value(1));
-                    let private_key = PathBuf::from(value(2));
+                        .map_err(|_| anyhow::anyhow!("Enter a numeric LAN IP address"))?;
+                    let port = value(1)
+                        .parse()
+                        .map_err(|_| anyhow::anyhow!("Enter a LAN port from 0 to 65535"))?;
+                    let address = std::net::SocketAddr::new(ip, port);
+                    let certificate = PathBuf::from(value(2));
+                    let private_key = PathBuf::from(value(3));
                     anyhow::ensure!(
                         certificate.is_absolute() && private_key.is_absolute(),
                         "Enter absolute paths to the TLS files"
@@ -475,7 +512,7 @@ impl Desktop {
         })();
         editor.error = match edit {
             Ok(edit) => {
-                editor.saving = self.commands.send(Command::Manage(edit)).is_ok();
+                editor.saving = commands.send(Command::Manage(edit)).is_ok();
                 (!editor.saving).then(|| "Transfer engine is unavailable".into())
             }
             Err(error) => Some(error.to_string()),
@@ -483,6 +520,18 @@ impl Desktop {
         cx.notify();
     }
 
+    pub(super) fn did_save(&mut self, cx: &Context<Desktop>) {
+        self.saving = false;
+        if matches!(self.target, EditTarget::Feed(_))
+            && let Ok(feed) = self.subscription(cx)
+            && let EditTarget::Feed(previous) = &mut self.target
+        {
+            *previous = feed.url;
+        }
+    }
+}
+
+impl Desktop {
     pub(super) fn editor_dialog(
         &self,
         editor: &Editor,
@@ -550,6 +599,131 @@ impl Desktop {
                 .bg(palette.rail)
                 .child(icon_label(symbol, label, palette.ink).font_weight(FontWeight::SEMIBOLD))
         };
+        let category_and_tags = || {
+            let categories: BTreeSet<_> = self
+                .management
+                .options
+                .values()
+                .map(|options| options.category.as_str())
+                .filter(|category| !category.is_empty())
+                .collect();
+            let tags = editor.fields[1]
+                .1
+                .read(cx)
+                .text
+                .split(',')
+                .map(str::trim)
+                .filter(|tag| !tag.is_empty())
+                .collect::<Vec<_>>();
+            let tag_palette = Palette {
+                ink: palette.paper,
+                field: palette.ink,
+                hover: palette.quiet,
+                ..controls
+            };
+            div()
+                .flex()
+                .flex_row()
+                .when(window.viewport_size().width < px(520.), |el| el.flex_col())
+                .gap_3()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex()
+                                .items_end()
+                                .gap_1()
+                                .child(field((0, &editor.fields[0])))
+                                .when(!categories.is_empty(), |el| {
+                                    el.child(
+                                        nav_icon(
+                                            "options-categories",
+                                            "alt-arrow-down",
+                                            "Choose an existing category",
+                                            controls,
+                                        )
+                                        .on_click(
+                                            cx.listener(|view, _, _, cx| {
+                                                if let Some(editor) = &mut view.editor {
+                                                    editor.category_menu = !editor.category_menu;
+                                                    cx.notify();
+                                                }
+                                            }),
+                                        ),
+                                    )
+                                }),
+                        )
+                        .when(editor.category_menu, |el| {
+                            el.child(div().flex().flex_wrap().gap_1().children(
+                                categories.into_iter().enumerate().map(|(index, category)| {
+                                    let category = category.to_owned();
+                                    button(
+                                        ("options-category", index),
+                                        category.clone(),
+                                        controls,
+                                        false,
+                                    )
+                                    .on_click(cx.listener(
+                                        move |view, _, _, cx| {
+                                            if let Some(editor) = &mut view.editor {
+                                                editor.fields[0].1.update(cx, |field, cx| {
+                                                    field.set(category.clone(), cx)
+                                                });
+                                                editor.category_menu = false;
+                                                cx.notify();
+                                            }
+                                        },
+                                    ))
+                                }),
+                            ))
+                        }),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_2()
+                        .child(field((1, &editor.fields[1])))
+                        .child(div().flex().flex_wrap().gap_1().children(
+                            tags.iter().enumerate().map(|(index, tag)| {
+                                button(
+                                    ("options-tag", index),
+                                    format!("#{tag} ×"),
+                                    tag_palette,
+                                    false,
+                                )
+                                .on_click(cx.listener(
+                                    move |view, _, _, cx| {
+                                        if let Some(editor) = &mut view.editor {
+                                            editor.fields[1].1.update(cx, |field, cx| {
+                                                let remaining = field
+                                                    .text
+                                                    .split(',')
+                                                    .map(str::trim)
+                                                    .filter(|tag| !tag.is_empty())
+                                                    .enumerate()
+                                                    .filter_map(|(i, tag)| {
+                                                        (i != index).then_some(tag)
+                                                    })
+                                                    .collect::<Vec<_>>()
+                                                    .join(", ");
+                                                field.set(remaining, cx);
+                                            });
+                                            cx.notify();
+                                        }
+                                    },
+                                ))
+                            }),
+                        )),
+                )
+        };
         div()
             .id("management-overlay")
             .absolute()
@@ -563,64 +737,40 @@ impl Desktop {
             .child(
                 div()
                     .id("management-dialog")
-                    .w(px(if transfer.is_some() { 640. } else { 480. }))
+                    .w(px(if transfer.is_some() { 680. } else { 480. }))
                     .max_w_full()
                     .max_h_full()
                     .overflow_y_scroll()
                     .rounded(px(24.))
-                    .border_1()
-                    .border_color(palette.outline)
                     .bg(palette.paper)
                     .shadow_lg()
                     .p_5()
                     .flex()
                     .flex_col()
                     .gap_3()
-                    .when_some(transfer, |el, row| el
-                        .child(quiet("TRANSFER OPTIONS", palette).font_family(MONO_FONT))
-                        .child(self.heading(row.name.clone(), 23.).line_clamp(2)))
-                    .when(transfer.is_none(), |el| el.child(self.heading(title, 24.)))
-                    .when(matches!(editor.target, EditTarget::Web), |el| el.child(quiet(
-                        "Use a certificate trusted by your browser and valid for the selected IP. Saving generates a new password.",
-                        palette,
-                    )))
-                    .map(|el| {
-                        let EditTarget::Network(selected) = editor.target else { return el; };
-                        el.child(settings_row("Connection mode").child(
-                            div().flex().flex_wrap().gap_2().children(
-                                [NetworkRoute::Direct, NetworkRoute::Socks5, NetworkRoute::Vpn]
-                                    .into_iter().enumerate().map(|(index, route)| {
-                                        choice(("network-route", index), route.label(), route == selected, controls)
-                                            .when(controls.interactive, |el| el.on_click(cx.listener(move |view, _, _, cx| {
-                                                if let Some(editor) = view.editor.as_mut().filter(|editor| !editor.busy()) {
-                                                    editor.target = EditTarget::Network(route);
-                                                    editor.error = None;
-                                                    cx.notify();
-                                                }
-                                            })))
-                                    }),
-                            ),
-                        ))
-                        .child(quiet("Changing the route pauses transfers until restart.", palette))
+                    .when_some(transfer, |el, row| {
+                        el.child(quiet("TRANSFER OPTIONS", palette).font_family(MONO_FONT))
+                            .child(self.heading(row.name.clone(), 23.).line_clamp(2))
                     })
-                    .when(transfer.is_none(), |el| el.children(editor.fields.iter().enumerate().filter(|(i, _)| {
-                        match editor.target {
-                            EditTarget::Network(route) => route.shows_field(*i),
-                            _ => true,
-                        }
-                    }).map(field)))
-                    .when_some(transfer, |el, _| el
-                        .child(pair(0))
-                        .child(section("Speed caps", "arrow-down")
-                            .child(pair(2))
-                            .child(quiet("0 uses the library cap.", palette)))
-                        .child(section("Seeding goal", "arrow-up")
-                            .child(field((4, &editor.fields[4])))
-                            .child(quiet("Blank uses the library goal. 0 disables the goal.", palette))))
-                    .when_some(editor.preview.as_ref(), |el, items| {
-                        el.child(quiet(format!("{} matching {}", items.len(), if items.len() == 1 { "item" } else { "items" }), palette))
-                          .children(items.iter().take(50).map(|item| quiet(item.title.clone(), palette)))
-                          .when(items.len() > 50, |el| el.child(quiet("Showing the first 50 matches.", palette)))
+                    .when(transfer.is_none(), |el| el.child(self.heading(title, 24.)))
+                    .when(transfer.is_none(), |el| {
+                        el.children(editor.fields.iter().enumerate().map(field))
+                    })
+                    .when_some(transfer, |el, _| {
+                        el.child(category_and_tags())
+                            .child(
+                                section("Speed caps", "tuning-2")
+                                    .child(pair(2))
+                                    .child(quiet("0 uses the library cap.", palette)),
+                            )
+                            .child(
+                                section("Seeding goal", "arrow-up").child(self.ratio_control(
+                                    &editor.fields[4].1,
+                                    controls,
+                                    window,
+                                    cx,
+                                )),
+                            )
                     })
                     .when_some(editor.error.clone(), |el, error| {
                         el.child(quiet(error, palette).text_color(palette.danger))
@@ -632,10 +782,6 @@ impl Desktop {
                             .justify_end()
                             .gap_2()
                             .pt_2()
-                            .when(matches!(editor.target, EditTarget::Feed(_)), |el| el.child(
-                                button("feed-preview", if editor.previewing { "Fetching…" } else { "Preview Matches" }, controls, false)
-                                    .when(!editor.busy(), |el| el.on_click(cx.listener(|view, _, _, cx| view.preview_feed(cx))))
-                            ))
                             .child(
                                 button("management-cancel", "Cancel", controls, false)
                                     .when(!editor.busy(), |el| {
@@ -654,8 +800,117 @@ impl Desktop {
                                 }),
                             ),
                     )
-                    .map(|dialog| super::motion::reveal_dialog(dialog, "editor-in", palette.motion)),
+                    .map(|dialog| {
+                        super::motion::reveal_dialog(dialog, "editor-in", palette.motion)
+                    }),
             )
+    }
+
+    fn ratio_control(
+        &self,
+        input: &Entity<TextField>,
+        palette: Palette,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
+        let text = input.read(cx).text.trim();
+        let library_goal = self.management.limits.seed_ratio;
+        let value = if text.is_empty() {
+            library_goal
+        } else {
+            ratio(text).unwrap_or(0)
+        };
+        let fraction = value.min(500) as f32 / 500.;
+        let bounds = Rc::new(Cell::new(None::<gpui::Bounds<Pixels>>));
+        let measured = Rc::clone(&bounds);
+        let set_position = {
+            let input = input.clone();
+            move |x: Pixels, cx: &mut Context<Self>| {
+                if let Some(bounds) = bounds.get().filter(|bounds| bounds.size.width > px(0.)) {
+                    let tick = (((x - bounds.origin.x) / bounds.size.width).clamp(0., 1.) * 20.)
+                        .round() as u32;
+                    input.update(cx, |field, cx| field.set(ratio_text(tick * 25), cx));
+                    cx.notify();
+                }
+            }
+        };
+        let drag = set_position.clone();
+        let ratio_track = div()
+            .on_children_prepainted(move |children, _, _| measured.set(children.first().copied()))
+            .flex()
+            .items_center()
+            .flex_1()
+            .min_w(px(56.))
+            .h(px(32.))
+            .px_2()
+            .child(
+                div()
+                    .relative()
+                    .w_full()
+                    .h(px(6.))
+                    .rounded_full()
+                    .bg(palette.track)
+                    .child(
+                        div()
+                            .w(gpui::relative(fraction))
+                            .h_full()
+                            .rounded_full()
+                            .bg(palette.accent_ink),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .left(gpui::relative(fraction))
+                            .ml(px(-6.))
+                            .top(px(-3.))
+                            .size(px(12.))
+                            .rounded_full()
+                            .bg(palette.accent_ink),
+                    ),
+            )
+            .when(palette.interactive, |el| {
+                el.cursor_pointer()
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(move |_, event: &gpui::MouseDownEvent, _, cx| {
+                            set_position(event.position.x, cx);
+                        }),
+                    )
+                    .on_mouse_move(cx.listener(move |_, event: &gpui::MouseMoveEvent, _, cx| {
+                        if event.pressed_button == Some(gpui::MouseButton::Left) {
+                            drag(event.position.x, cx);
+                        }
+                    }))
+            });
+        let default = if library_goal == 0 {
+            "unlimited".into()
+        } else {
+            ratio_text(library_goal)
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(quiet("Stop at ratio", palette))
+                    .child(ratio_track)
+                    .child(div().w(px(88.)).flex_none().child(self.input(
+                        "management-ratio",
+                        input,
+                        palette,
+                        !palette.interactive,
+                        window,
+                        cx,
+                    ))),
+            )
+            .child(quiet(
+                format!("Blank follows the library goal ({default}). Enter 0 for unlimited."),
+                palette,
+            ))
     }
 
     fn cancel_editor(&mut self, _: &gpui::ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -790,6 +1045,21 @@ impl Desktop {
             .filter(|id| self.bulk_selection.contains(id))
             .collect();
         let all = !ids.is_empty() && selected.len() == ids.len();
+        let matching = ids.len();
+        let toolbar = Palette {
+            ink: palette.paper,
+            quiet: palette.paper,
+            field: palette.paper.blend(Rgba {
+                a: 0.14,
+                ..palette.ink
+            }),
+            hover: palette.paper.blend(Rgba {
+                a: 0.22,
+                ..palette.ink
+            }),
+            focus_ring: palette.paper,
+            ..palette
+        };
         div()
             .flex()
             .flex_wrap()
@@ -797,16 +1067,25 @@ impl Desktop {
             .gap_2()
             .mb_2()
             .p_2()
-            .rounded(px(18.))
-            .bg(palette.rail)
+            .rounded(px(26.))
+            .bg(palette.ink)
+            .text_color(toolbar.ink)
             .child(
                 div()
-                    .px_1()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .px_2()
                     .flex_1()
-                    .min_w(px(88.))
+                    .min_w(px(155.))
                     .text_sm()
-                    .font_weight(FontWeight::BOLD)
-                    .child(format!("{} selected", selected.len())),
+                    .child(
+                        div()
+                            .font_weight(FontWeight::BOLD)
+                            .child(format!("{} selected", selected.len())),
+                    )
+                    .child(quiet(format!("of {matching} matching"), toolbar).text_xs()),
             )
             .child(
                 button(
@@ -816,9 +1095,10 @@ impl Desktop {
                     } else {
                         "Select visible"
                     },
-                    palette,
+                    toolbar,
                     false,
                 )
+                .bg(palette.ink)
                 .map(|el| {
                     if ids.is_empty() {
                         el.opacity(0.45).tab_index(-1)
@@ -843,8 +1123,8 @@ impl Desktop {
                         let ids = selected.clone();
                         button(
                             ("bulk-pause", usize::from(paused)),
-                            icon_label(glyph, label, palette.quiet),
-                            palette,
+                            icon_label(glyph, label, toolbar.quiet),
+                            toolbar,
                             false,
                         )
                         .on_click(cx.listener(move |view, _, _, cx| {
@@ -855,8 +1135,8 @@ impl Desktop {
                 .child(
                     button(
                         "bulk-remove",
-                        icon_label("list-minus", "Remove from Fero", palette.danger),
-                        palette,
+                        icon_label("list-minus", "Remove…", toolbar.ink),
+                        toolbar,
                         false,
                     )
                     .tooltip(make_tooltip("Keep downloaded files", palette))
@@ -865,7 +1145,15 @@ impl Desktop {
                     })),
                 )
             })
-            .child(self.selection_mode_button(palette, cx))
+            .child(
+                nav_icon("selection-mode", "close", "Done selecting", palette)
+                    .bg(palette.paper)
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.selecting = false;
+                        view.bulk_selection.clear();
+                        cx.notify();
+                    })),
+            )
     }
 }
 

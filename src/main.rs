@@ -408,7 +408,7 @@ fn worker(
                     let result = web_action(&mut library, &preferences, action);
                     let _ = reply.send(
                         result
-                            .map(|rows| (rows, preferences.accent, preferences.reduce_motion))
+                            .map(|rows| (rows, preferences.clone()))
                             .map_err(|error| format!("{error:#}")),
                     );
                 }

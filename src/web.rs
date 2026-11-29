@@ -74,7 +74,7 @@ pub enum WebAction {
     Pause(i64, bool),
 }
 
-pub type Reply = oneshot::Sender<Result<(Vec<Transfer>, Accent, bool), String>>;
+pub type Reply = oneshot::Sender<Result<(Vec<Transfer>, crate::preferences::Preferences), String>>;
 
 #[derive(Default)]
 pub struct WebControl {
@@ -400,8 +400,8 @@ async fn serve(
     }
     .await;
     Ok(match result {
-        Some(Ok((rows, accent, reduce_motion))) if listing => {
-            response(StatusCode::OK, page(rows, accent, reduce_motion))
+        Some(Ok((rows, preferences))) if listing => {
+            response(StatusCode::OK, page(rows, &preferences, &hostname))
         }
         Some(Ok(_)) => {
             let mut reply = response(StatusCode::SEE_OTHER, String::new());
@@ -447,10 +447,15 @@ fn escape(text: &str) -> String {
         .replace('\'', "&#39;")
 }
 
-fn page(rows: Vec<Transfer>, accent: Accent, reduce_motion: bool) -> String {
+fn page(
+    rows: Vec<Transfer>,
+    preferences: &crate::preferences::Preferences,
+    hostname: &str,
+) -> String {
     use crate::about;
+    use crate::desktop::{quantity, rate, row_rate};
     use std::fmt::Write;
-    let palette = match accent {
+    let palette = match preferences.accent {
         Accent::Signal => "signal",
         Accent::Tide => "tide",
         Accent::Flare => "flare",
@@ -460,9 +465,39 @@ fn page(rows: Vec<Transfer>, accent: Accent, reduce_motion: bool) -> String {
         .replace("FERO_PALETTE", palette)
         .replace(
             "FERO_MOTION",
-            if reduce_motion { "reduced" } else { "auto" },
+            if preferences.reduce_motion {
+                "reduced"
+            } else {
+                "auto"
+            },
         )
-        .replace("<!-- FERO_BRAND -->", BRAND_SVG);
+        .replace("<!-- FERO_BRAND -->", BRAND_SVG)
+        .replace("<!-- FERO_ADDRESS -->", &escape(hostname));
+    let folder = preferences.download_folder();
+    let home = dirs::home_dir();
+    let folder = folder.as_deref().map(|folder| {
+        if let Some(relative) = home
+            .as_ref()
+            .and_then(|home| folder.strip_prefix(home).ok())
+        {
+            format!("~/{}", relative.display())
+        } else {
+            folder.display().to_string()
+        }
+    });
+    let behavior = if preferences.start_paused {
+        "starts paused"
+    } else {
+        "starts automatically"
+    };
+    let hint = folder.map_or_else(
+        || "Set a default save folder in Fero to add transfers.".into(),
+        |folder| format!("Saves to {folder} · {behavior}"),
+    );
+    let (panel, remainder) = page
+        .split_once("<!-- FERO_DEFAULTS -->")
+        .expect("LAN page defaults marker");
+    page = format!("{panel}{}{remainder}", escape(&hint));
     let total = rows.len();
     let active = rows
         .iter()
@@ -470,7 +505,7 @@ fn page(rows: Vec<Transfer>, accent: Accent, reduce_motion: bool) -> String {
         .count();
     let _ = write!(
         page,
-        "<section aria-labelledby='transfer-heading'><h2 id='transfer-heading' class='eyebrow'>Transfers · {active} active of {total}</h2>"
+        "<section aria-labelledby='transfer-heading'><h2 id='transfer-heading' class='eyebrow'><span class='sr-only'>Transfers · </span>{active} active of {total}</h2>"
     );
     if total == 0 {
         page.push_str("<p>No transfers yet.</p>");
@@ -501,26 +536,42 @@ fn page(rows: Vec<Transfer>, accent: Accent, reduce_motion: bool) -> String {
             "Seeding" => "seeding",
             _ => "",
         };
+        let metadata = match row.state.as_str() {
+            "Downloading" if row.download_rate > 0 => {
+                let eta = row_rate(&row)
+                    .1
+                    .map(|eta| format!(" · {eta}"))
+                    .unwrap_or_default();
+                format!("{}{eta}", rate(row.download_rate.into()))
+            }
+            "Seeding" if row.upload_rate > 0 => format!("↑ {}", rate(row.upload_rate.into())),
+            "Seeding" => String::new(),
+            _ if row.wanted > 0 => format!(
+                "{} of {}",
+                quantity(row.wanted.saturating_sub(row.remaining)),
+                quantity(row.wanted)
+            ),
+            _ => String::new(),
+        };
         let _ = write!(
             page,
             "<article class='{state}'><div><h3>{name}</h3>\
              <progress aria-label='Progress for {name}' max='100' value='{progress:.1}'></progress>\
-             <p class='transfer-meta'><strong>{}</strong> · {progress:.1}% · ↓ {:.1} / ↑ {:.1} KiB/s</p></div>\
+             <p class='transfer-meta'><strong>{}</strong> <span>{}</span></p></div>\
              <form action='/{action}' method='post'><input type='hidden' name='id' value='{}'>\
              <button class='transfer-action' data-pending='{pending}' aria-label='{label} {name}' title='{label}'>\
              <span aria-hidden='true'>{symbol}</span></button></form></article>",
             escape(&row.state),
-            f64::from(row.download_rate) / 1024.0,
-            f64::from(row.upload_rate) / 1024.0,
+            escape(&metadata),
             row.id,
             name = escape(&row.name),
         );
     }
     let _ = write!(
         page,
-        "</section><footer><details><summary class='eyebrow'>About Fero</summary><p>Version {} · Local network controls for the Fero BitTorrent client.</p><p>{}</p><p>{}</p><p>{} <a href='{}' rel='noreferrer'>Solar Icons source</a> · <a href='{}' rel='noreferrer'>CC BY 4.0 license</a></p><details><summary>License notices</summary>",
-        about::VERSION,
+        "</section><footer><h2 class='eyebrow'>About Fero</h2><p>{} Version {}.</p><details><summary>Credits and license notices</summary><p>{}</p><p>{} <a href='{}' rel='noreferrer'>Solar Icons source</a> · <a href='{}' rel='noreferrer'>CC BY 4.0 license</a></p>",
         escape(about::NAME_ORIGIN),
+        about::VERSION,
         escape(about::CORE_CREDIT),
         escape(about::SOLAR_CREDIT),
         about::SOLAR_SOURCE,
@@ -534,15 +585,19 @@ fn page(rows: Vec<Transfer>, accent: Accent, reduce_motion: bool) -> String {
             escape(text),
         );
     }
-    page.push_str("</details></details></footer></main></body></html>");
+    page.push_str("</details></footer></main></body></html>");
     page
 }
 
 #[cfg(test)]
 #[test]
 fn lan_page_includes_about_and_license_notices() {
-    let html = page(Vec::new(), Accent::Signal, false);
-    assert!(html.contains("<summary class='eyebrow'>About Fero</summary>"));
+    let html = page(
+        Vec::new(),
+        &crate::preferences::Preferences::default(),
+        "127.0.0.1:8443",
+    );
+    assert!(html.contains("<h2 class='eyebrow'>About Fero</h2>"));
     assert!(html.contains(&format!("Version {}", crate::about::VERSION)));
     assert!(html.contains("Solar Icons by 480 Design"));
     for &(name, text) in crate::about::NOTICES {

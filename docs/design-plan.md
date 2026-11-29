@@ -22,11 +22,13 @@ cargo test --locked --bin fero
 cargo build --locked
 ```
 
-For any phase that changes the window, also run `fero.exe` with a temporary `FERO_DATA_DIR` and compare it with the boards at 1060×700 and 480×540, in light and dark, with Tab focus visible. Passing tests does not show spacing or clipping faults.
+For any phase that changes the window, launch the local build with a temporary `FERO_DATA_DIR`. Compare captures with the [boards](../design/mockup/README.md#boards) at their reference widths, using the same UI state and comparable data. Also check 1060×700 and 480×540 in light and dark, with Tab focus visible. Record visual acceptance separately from build and behavior checks, and document any deliberate differences.
 
 ---
 
 ## Part A: new look
+
+The Freight comparison pass for phases 3–6 is complete on macOS 15.8.3. The locked gate passed (28 engine tests passed, 2 ignored; 5 desktop tests passed). Captures are local in `.native/part-a-qa/shots/`. The reference-width desktop captures are 1440 px wide; the display limited their height, so the longer screens were checked in sections. Windows and Linux were not rerun for this pass.
 
 ### Phase 0: Setup
 
@@ -63,6 +65,8 @@ Files: `src/desktop.rs`, `src/desktop/motion.rs`, `src/desktop/settings.rs`, `sr
 
 **Fixes made during review:** primary buttons get an outer ring with a dark gap, because a ring on their edge could not be seen in dark mode. The downloading color stays lime under every accent (Flare matched the error color, Iris the file-list color); this differs from the Appearance board, where the accent colors downloading pieces. Unticked boxes and radios were darkened to keep about 3:1 contrast.
 
+**Visual audit ([Foundations](../design/mockup/png/Foundations.png)):** the base light and dark surfaces, ink and accent values match. Secondary surfaces, muted text, dividers and the light seeding color differ. Check those against the tokens as screens are brought into alignment, and distinguish the board's 20 px panels from its 24 px dialogs. Keep the documented focus and contrast adjustments.
+
 **Left for later:** sidebar, footer, inspector and other inline borders belong to Phases 3-5. The LAN page got new colors only and has not been opened in a browser (Phase 6).
 
 ### Phase 2: Fonts, icons and logo
@@ -85,55 +89,56 @@ Library screenshots at 1060×700 and 480×540, dark and light, showed the three 
 
 **Icons:** no new icons were needed, since the app still draws the same 21. Each later phase adds the ones it draws, from the downloaded package. The package, the variable font sources and `cut_fonts.py` are in `target\design-baseline\phase2-sources\` (not tracked; `cargo clean` deletes them). The new logo is `design/brand/fero-mark.svg`, an adapted Solar magnet (noted in `design/icons/ATTRIBUTION.md`); the web page keeps the old logo until Phase 10.
 
+**Visual audit:** the desktop type families and in-window mark match the foundations. Medium (500) weights are still unbundled, and some screens use substitute icons. Check weights and icons against each screen board during its visual pass; the inspector tab icons are tracked in Phase 4.
+
 ### Phase 3: Library screen
 
-Boards: Library, Select mode, Library states, Narrow.
+**Status: complete.** The library uses the Freight layout and keeps the existing actions and filters (`src/desktop.rs`, `src/desktop/management.rs`, `src/desktop/motion.rs`). The segmented bar fills from aggregate progress; real piece data remains Phase 9.
 
-- [x] Sidebar and icon rail (`src/desktop.rs`).
-- [x] Toolbar, search, sort menu, column headers, rows, empty and no-match states (`src/desktop.rs`).
-- [x] Animated row progress as a segmented bar filled left to right from aggregate progress (`src/desktop/motion.rs`).
-- [x] Select-mode toolbar (`src/desktop/management.rs`).
-- [x] Footer and graphs (`src/desktop.rs`).
+- [x] **Wide library and selection** ([Main](../design/mockup/png/Main.png), [Inspect](../design/mockup/png/Inspect.png)). The active route sits above Settings. One inverse selection toolbar replaces the regular toolbar and shows selected versus matching transfers. The selected row stays single-height; its actions are in the inspector.
+- [x] **Narrow library** ([Narrow](../design/mockup/png/Narrow.png)). The mark, search and Add action share a header. Filters wrap as compact chips with inverse selection. The current filters and library actions occupy additional rows compared with the sample board.
+- [x] **Library states** ([States](../design/mockup/png/States.png)). Distinct empty, no-match, file drag-over and route-unavailable layouts. Empty, no-match and unavailable-route states were captured with app data. The new drag-over affordance uses the existing `.torrent` handler; a Finder drag was not replayed during this pass. Categories, tags and the Completed filter remain Phase 7.
+- [x] **Rates footer** ([Main](../design/mockup/png/Main.png), [Peers](../design/mockup/png/Peers.png)). The collapsed wide footer has a sparkline; the expanded footer integrates live charts with current and peak rates, using existing library traffic history.
 
-**Done when:** gate passes; screenshots match; search, scrolling and selection stay responsive with 1,000 transfers.
-
-**Result (macOS 15.8.3):** formatting, locked build, 5 desktop tests and 28 engine tests passed (2 ignored). Checked the Library against the boards at 1060×700 and 480×540 in dark and light, including native Tab focus. In a temporary 1,000-transfer library, scrolling, searching for a single match, and selecting all 1,000 visible rows stayed responsive. The manual loopback run showed live progress, rate, ETA and traffic history; Fero resumed after restart and both the download and second peer matched the source byte for byte. Local captures are in `.native/phase3-qa/shots/`.
+**Acceptance:** compared the wide and narrow library in light and dark, with native Tab focus and the collapsed and expanded footer. In a temporary 1,000-transfer library, search narrowed the list to one row and selection showed `1000 selected of 1000 matching`. The earlier loopback restart and reseed run matched the source byte for byte; its log is in `.native/phase3-qa/acceptance-retry.log`.
 
 ### Phase 4: Inspector and dialogs
 
-Boards: Library inspector, Trackers, Peers, both Add Torrent boards, Transfer Options.
+**Status: complete.** The inspector and dialogs follow the Freight grouping and adapt to narrower windows (`src/desktop.rs`, `src/desktop/management.rs`).
 
-- [x] Inspector tabs, Overview, Files, Peers, Trackers (desktop.rs:2160-2789). Tab icons sit beside labels and fit the panel width. Restyle the existing piece map.
-- [x] Add Torrent and file review (:2932-3627).
-- [x] Editor dialogs (management.rs:490-720).
+- [x] **Overview and Files** ([Main](../design/mockup/png/Main.png), [Narrow](../design/mockup/png/Narrow.png)). Matching tab icons, compact status/progress/ETA block, metrics and action grid; a compact per-file selector retains all four priorities.
+- [x] **Peers and Trackers** ([Peers](../design/mockup/png/Peers.png), [Inspect](../design/mockup/png/Inspect.png)). The peer table separates address, client, flags and rates with a compact narrow layout. Tracker rows show status and share an action bar. The stalled explanation is Phase 8; next announce, DHT status, peer progress and encryption are Phase 9.
+- [x] **Add Torrent and magnet** ([AddTorrent](../design/mockup/png/AddTorrent.png), [AddMagnet](../design/mockup/png/AddMagnet.png)). Denser file review, Start paused switch, destination/error styling and a selected-file count on the primary action. The rounded footer provides a Start immediately action before fetching; the app keeps its existing timing choice and disables submission while fetching. The folder tree is Phase 7; metadata wait time is Phase 8; free space is Phase 9.
+- [x] **Transfer Options** ([Options](../design/mockup/png/Options.png)). The category chooser accepts existing and new categories, tags are removable chips, and the ratio slider has a numeric field for keyboard entry, inheritance, unlimited and values above the slider range. Reset remains Phase 7.
 - [x] The delete confirmation stays the system dialog.
 
-**Done when:** gate passes; the magnet and `.torrent` add flows work by keyboard only; no button label wraps.
-
-**Result (macOS 15.8.3):** formatting, locked build, 5 desktop tests and 28 engine tests passed (2 ignored). Compared the inspector and dialogs with the boards at 1060×700 and 480×540 in light and dark, with native Tab focus visible and button labels on one line. Added a two-file transfer by keyboard from both a magnet (metadata from a loopback peer) and a `.torrent` (via the macOS file picker), and verified that both were saved. Confirmed that Delete Files opens the macOS confirmation and canceled it. Local captures are in `.native/phase4-qa/shots/`.
+**Acceptance:** checked the wide inspector and narrow file review, Tab focus, all four priorities, a live loopback peer, a populated tracker list and persistent ratio edits. In this pass `.torrent` and magnet reviews both showed **Add 2 files**; the magnet received its file list from a loopback peer and both downloaded files matched the source. Captured the fetching and invalid-folder states separately. The first pass also exercised both add flows entirely by keyboard and canceled the system Delete Files confirmation (`.native/phase4-qa/shots/`).
 
 ### Phase 5: Settings
 
-Boards: five Settings boards, Import review, Narrow Settings.
+**Status: complete.** Settings follows the Freight export (`1795876870-6cc0`) using real settings and existing save and validation in `src/desktop/settings.rs` and `src/desktop/management.rs`.
 
-- [x] Settings menu, Downloads, Appearance, Network, Automation & startup, Import library, About (`src/desktop/settings.rs`).
-- [x] Add a switch or segmented control only where a current checkbox or choice row becomes one.
+- [x] **Wide Settings shell** ([Downloads](../design/mockup/png/Downloads.png), [Appearance](../design/mockup/png/Appearance.png)). A small **Back to library** action, flat icon sidebar with inverse selection and live summaries, and a bounded content column. The library footer stays in the library. About uses the same shell and keeps its notices.
+- [x] **Downloads** ([board](../design/mockup/png/Downloads.png)). Icon-led cards, a single folder field with **Browse…** and **Save Folder**, explanatory magnet choices, inline limits, and a striped 24-hour schedule with times and caps. Separate active download and seed limits and explicit save actions are retained. The free-space readout is Phase 9.
+- [x] **Appearance** ([board](../design/mockup/png/Appearance.png)). **System**, **Yard · light** and **Depot · dark** keep the existing stored values. Distinct ten-cell accent previews and adjacent Row spacing and Reduce motion cards. The app keeps its Collapse sidebar preference and the Phase 1 downloading color.
+- [x] **Network & remote access** ([board](../design/mockup/png/Settings.png)). A restart banner distinguishes saved and active routes above the inline **Direct / SOCKS5 / VPN** controls. LAN address, TLS and phone-access details are inline. VPN DNS presets remain Phase 7; the restart action and preserving LAN settings when off remain Phase 8; discovered interface/address selectors and connection state remain Phase 9.
+- [x] **Automation & startup** ([board](../design/mockup/png/Automation.png)). Watched-folder paths and their existing actions, feed selection with inline URL and filters, **Preview Matches**, **Save feed**, and a Background card. Per-item decisions and watched-folder statistics/status remain Phase 8.
+- [x] **Import library** ([review board](../design/mockup/png/Import.png)). The dedicated **Choose → Review → Import** layout shows the source, real duplicate and missing-file statuses, Name/Category/Destination/Status rows, folder correction, and a paused-import footer with **Back** and the selected count. **Show problems only** and rendering only visible rows remain Phase 7; duplicate detection and destination revalidation remain Phase 8.
+- [x] **Narrow Settings** ([board](../design/mockup/png/NarrowSettings.png)). Category cards show summaries, chevrons and an accent tint for the current category. Detail has a **Settings** back chip beside its title. Downloads has equal-width **Browse…** and **Save Folder** actions and compact segmented choices; Save is disabled without a valid change.
 
-**Done when:** gate passes; every setting still saves and survives relaunch; narrow Settings works.
-
-**Result (macOS 15.8.3):** formatting, the locked build, 5 desktop tests and 28 engine tests passed (2 ignored). Captured all six Settings sections and the menu at 1060×700 and 480×540 in light and dark. Checked visible Tab focus and opened Downloads with Enter in the narrow menu in both appearances. Verified that theme, accent, row density, reduced motion and both download start preferences survived relaunch. Other settings retain their existing save handlers; automated tests cover bandwidth schedules, saved network preferences, automation and imports. Local captures are in `.native/phase5-qa/freight/shots/`.
+**Acceptance:** compared the six Settings boards, including narrow keyboard navigation, the pending-route banner and configured HTTPS LAN access, a populated watch folder and loopback RSS preview, and import review with one duplicate and one missing-files item. The selected import was saved paused. Tide, Compact rows, Reduce motion and Keep paused persisted after relaunch.
 
 ### Phase 6: Phone page, design export and docs
 
-- [x] Restyle `src/web_page.html` and `page()` in `web.rs`. Keep system fonts; don't loosen the content security policy.
+**Status: complete.** The phone page uses system fonts and retains HTTPS authentication and the existing content security policy.
+
+- [x] **Phone layout** ([Phone](../design/mockup/png/Phone.png)). Compact signed-in header, magnet defaults, secondary `.torrent` upload, state-specific transfer metadata, and a short About line with expandable notices. Refresh stays in the header; totals and seed/peer counts remain Phase 7, and the web mark remains Phase 10.
 - [x] Export the boards as static HTML into `design/mockup/` (done early, 2026-11-29; rebuild with `design/mockup/tools/render.py`).
 - [x] Delete `design/fero-desktop.html` and point any links at `design/mockup/`.
 - [x] Update `readme.md`, `docs/using-fero.md` (Appearance), `PLAN.md` (Desktop experience) and `docs/development.md`. Mark the old screenshots as outdated.
 - [x] Link this plan from `PLAN.md`.
 
-**Done when:** gate passes; the phone page works in a browser; no doc links to the old mockup.
-
-**Result (macOS 15.8.3):** checked the LAN page in Chromium at 320 and 390 CSS pixels. Added a magnet and uploaded a `.torrent`, confirmed both transfers survived restart, and paused and resumed a transfer from the page. Verified that the HTTPS endpoint still requires authentication and serves the original content security policy. No docs link to the retired mockup. The 390 px capture is in `.native/phase5-qa/freight/shots/phone-390-dark.jpg`.
+**Acceptance:** compared the page in Chromium at 390×844 and verified no horizontal overflow at 320 px. Added a magnet, uploaded a `.torrent` through the disclosure, and paused and resumed a transfer. HTTPS returned 401 without credentials and 200 with credentials, with the original content security policy. No docs link to the retired mockup.
 
 ---
 
