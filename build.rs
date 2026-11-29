@@ -27,6 +27,8 @@ fn main() {
         detect_strict_interface(&[prefix.join("include")]);
         watch_native_library(&[prefix.join("lib")]);
         bridge
+            // Without it Boost hides libtorrent's throwing APIs and C++ errors cannot unwind.
+            .flag("/EHsc")
             .define("_WIN32_WINNT", "0x0A00")
             .define("WIN32_LEAN_AND_MEAN", None)
             .define("TORRENT_LINKING_SHARED", None)
