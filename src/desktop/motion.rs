@@ -110,6 +110,7 @@ pub(super) struct ProgressTrack {
     pub fill: Rgba,
     pub track: Rgba,
     pub animate: bool,
+    pub segmented: bool,
 }
 
 impl IntoElement for ProgressTrack {
@@ -159,14 +160,12 @@ impl Element for ProgressTrack {
         &mut self,
         id: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
-        mut bounds: Bounds<Pixels>,
+        bounds: Bounds<Pixels>,
         _: &mut (),
         _: &mut (),
         window: &mut Window,
         _: &mut App,
     ) {
-        let radius = bounds.size.height / 2.;
-        window.paint_quad(fill(bounds.clone(), self.track).corner_radii(radius));
         let target = if self.value.is_finite() {
             self.value.clamp(0., 1.)
         } else {
@@ -190,9 +189,31 @@ impl Element for ProgressTrack {
                 }
                 (motion.value(now), motion)
             });
-        if value > 0. {
-            bounds.size.width *= value;
-            window.paint_quad(fill(bounds, self.fill).corner_radii(radius));
+        let segments = if self.segmented {
+            (f32::from(bounds.size.width) / 5.).floor().clamp(1., 32.) as usize
+        } else {
+            1
+        };
+        let gap = if segments > 1 { px(2.) } else { px(0.) };
+        let step = (bounds.size.width + gap) / segments as f32;
+        let filled = value * segments as f32;
+        for index in 0..segments {
+            let mut segment = bounds.clone();
+            segment.origin.x += step * index as f32;
+            segment.size.width = step - gap;
+            let radius = if self.segmented {
+                px(1.5)
+            } else {
+                self.height / 2.
+            };
+            let fraction = (filled - index as f32).clamp(0., 1.);
+            if fraction < 1. {
+                window.paint_quad(fill(segment.clone(), self.track).corner_radii(radius));
+            }
+            if fraction > 0. {
+                segment.size.width *= fraction;
+                window.paint_quad(fill(segment, self.fill).corner_radii(radius));
+            }
         }
     }
 }

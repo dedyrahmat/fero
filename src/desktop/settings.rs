@@ -39,13 +39,22 @@ fn narrow_settings(window: &Window) -> bool {
 
 impl Desktop {
     pub(crate) fn show_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_settings_section(SettingsSection::About, window, cx);
+    }
+
+    pub(super) fn open_settings_section(
+        &mut self,
+        section: SettingsSection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.draft.is_some() || self.editor.is_some() {
             return;
         }
         if !self.settings {
             self.show_settings(true, window, cx);
         }
-        self.settings_section = Some(SettingsSection::About);
+        self.settings_section = Some(section);
         self.settings_scroll.set_offset(Point::default());
         window.focus(&self.focus);
         cx.notify();

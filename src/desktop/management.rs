@@ -241,17 +241,13 @@ impl Desktop {
                 ("Category", "Category name", options.category),
                 ("Tags (comma-separated)", "Tag names", options.tags),
                 (
-                    "Download cap (KiB/s, 0 for no per-torrent cap)",
+                    "Download (KiB/s)",
                     "0",
                     speed_text(options.bandwidth.download),
                 ),
+                ("Upload (KiB/s)", "0", speed_text(options.bandwidth.upload)),
                 (
-                    "Upload cap (KiB/s, 0 for no per-torrent cap)",
-                    "0",
-                    speed_text(options.bandwidth.upload),
-                ),
-                (
-                    "Seeding ratio goal (blank for default, 0 to disable)",
+                    "Stop at ratio",
                     "Library default",
                     options.seed_ratio.map(ratio_text).unwrap_or_default(),
                 ),
@@ -508,6 +504,52 @@ impl Desktop {
             interactive: !editor.busy(),
             ..palette
         };
+        let transfer = match editor.target {
+            EditTarget::Transfer(id) => self.transfers.iter().find(|row| row.id == id),
+            _ => None,
+        };
+        let field = |(i, (label, input)): (usize, &(&'static str, Entity<TextField>))| {
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .gap_1()
+                .text_sm()
+                .child(*label)
+                .child(
+                    self.input(
+                        ("management-input", i),
+                        input,
+                        palette,
+                        editor.busy(),
+                        window,
+                        cx,
+                    )
+                    .rounded(px(12.)),
+                )
+        };
+        let pair = |start: usize| {
+            div().flex().gap_3().children(
+                editor
+                    .fields
+                    .iter()
+                    .enumerate()
+                    .skip(start)
+                    .take(2)
+                    .map(field),
+            )
+        };
+        let section = |label, symbol| {
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .rounded(px(16.))
+                .p_3()
+                .bg(palette.rail)
+                .child(icon_label(symbol, label, palette.ink).font_weight(FontWeight::SEMIBOLD))
+        };
         div()
             .id("management-overlay")
             .absolute()
@@ -521,7 +563,7 @@ impl Desktop {
             .child(
                 div()
                     .id("management-dialog")
-                    .w(px(480.))
+                    .w(px(if transfer.is_some() { 640. } else { 480. }))
                     .max_w_full()
                     .max_h_full()
                     .overflow_y_scroll()
@@ -534,7 +576,10 @@ impl Desktop {
                     .flex()
                     .flex_col()
                     .gap_3()
-                    .child(self.heading(title, 24.))
+                    .when_some(transfer, |el, row| el
+                        .child(quiet("TRANSFER OPTIONS", palette).font_family(MONO_FONT))
+                        .child(self.heading(row.name.clone(), 23.).line_clamp(2)))
+                    .when(transfer.is_none(), |el| el.child(self.heading(title, 24.)))
                     .when(matches!(editor.target, EditTarget::Web), |el| el.child(quiet(
                         "Use a certificate trusted by your browser and valid for the selected IP. Saving generates a new password.",
                         palette,
@@ -558,27 +603,20 @@ impl Desktop {
                         ))
                         .child(quiet("Changing the route pauses transfers until restart.", palette))
                     })
-                    .children(editor.fields.iter().enumerate().filter(|(i, _)| {
+                    .when(transfer.is_none(), |el| el.children(editor.fields.iter().enumerate().filter(|(i, _)| {
                         match editor.target {
                             EditTarget::Network(route) => route.shows_field(*i),
                             _ => true,
                         }
-                    }).map(|(i, (label, field))| {
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .text_sm()
-                            .child(*label)
-                            .child(self.input(
-                                ("management-input", i),
-                                field,
-                                palette,
-                                editor.busy(),
-                                window,
-                                cx,
-                            ))
-                    }))
+                    }).map(field)))
+                    .when_some(transfer, |el, _| el
+                        .child(pair(0))
+                        .child(section("Speed caps", "arrow-down")
+                            .child(pair(2))
+                            .child(quiet("0 uses the library cap.", palette)))
+                        .child(section("Seeding goal", "arrow-up")
+                            .child(field((4, &editor.fields[4])))
+                            .child(quiet("Blank uses the library goal. 0 disables the goal.", palette))))
                     .when_some(editor.preview.as_ref(), |el, items| {
                         el.child(quiet(format!("{} matching {}", items.len(), if items.len() == 1 { "item" } else { "items" }), palette))
                           .children(items.iter().take(50).map(|item| quiet(item.title.clone(), palette)))
@@ -593,6 +631,7 @@ impl Desktop {
                             .flex_wrap()
                             .justify_end()
                             .gap_2()
+                            .pt_2()
                             .when(matches!(editor.target, EditTarget::Feed(_)), |el| el.child(
                                 button("feed-preview", if editor.previewing { "Fetching…" } else { "Preview Matches" }, controls, false)
                                     .when(!editor.busy(), |el| el.on_click(cx.listener(|view, _, _, cx| view.preview_feed(cx))))
@@ -714,6 +753,30 @@ impl Desktop {
             )
     }
 
+    pub(super) fn selection_mode_button(
+        &self,
+        palette: Palette,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        button(
+            "selection-mode",
+            if self.selecting {
+                icon_label("close", "Done", palette.quiet)
+            } else {
+                icon_label("check", "Select", palette.quiet)
+            },
+            palette,
+            false,
+        )
+        .h(px(40.))
+        .flex_none()
+        .on_click(cx.listener(|view, _, _, cx| {
+            view.selecting = !view.selecting;
+            view.bulk_selection.clear();
+            cx.notify();
+        }))
+    }
+
     pub(super) fn selection_toolbar(
         &self,
         rows: &[&Transfer],
@@ -731,63 +794,78 @@ impl Desktop {
             .flex()
             .flex_wrap()
             .items_center()
-            .gap_1()
+            .gap_2()
             .mb_2()
+            .p_2()
+            .rounded(px(18.))
+            .bg(palette.rail)
+            .child(
+                div()
+                    .px_1()
+                    .flex_1()
+                    .min_w(px(88.))
+                    .text_sm()
+                    .font_weight(FontWeight::BOLD)
+                    .child(format!("{} selected", selected.len())),
+            )
             .child(
                 button(
-                    "selection-mode",
-                    if self.selecting { "Done" } else { "Select" },
+                    "select-visible",
+                    if all {
+                        "Clear visible"
+                    } else {
+                        "Select visible"
+                    },
                     palette,
                     false,
                 )
-                .on_click(cx.listener(|view, _, _, cx| {
-                    view.selecting = !view.selecting;
-                    view.bulk_selection.clear();
+                .map(|el| {
+                    if ids.is_empty() {
+                        el.opacity(0.45).tab_index(-1)
+                    } else {
+                        el
+                    }
+                })
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    for &id in &ids {
+                        if all {
+                            view.bulk_selection.remove(&id);
+                        } else {
+                            view.bulk_selection.insert(id);
+                        }
+                    }
                     cx.notify();
                 })),
             )
-            .when(self.selecting, |el| {
-                el.child(
+            .when(!selected.is_empty(), |el| {
+                el.children([(true, "pause", "Pause"), (false, "play", "Resume")].map(
+                    |(paused, glyph, label)| {
+                        let ids = selected.clone();
+                        button(
+                            ("bulk-pause", usize::from(paused)),
+                            icon_label(glyph, label, palette.quiet),
+                            palette,
+                            false,
+                        )
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.send(Command::PauseMany(ids.clone(), paused), cx)
+                        }))
+                    },
+                ))
+                .child(
                     button(
-                        "select-visible",
-                        if all {
-                            "Clear visible"
-                        } else {
-                            "Select visible"
-                        },
+                        "bulk-remove",
+                        icon_label("list-minus", "Remove from Fero", palette.danger),
                         palette,
                         false,
                     )
+                    .tooltip(make_tooltip("Keep downloaded files", palette))
                     .on_click(cx.listener(move |view, _, _, cx| {
-                        for &id in &ids {
-                            if all {
-                                view.bulk_selection.remove(&id);
-                            } else {
-                                view.bulk_selection.insert(id);
-                            }
-                        }
-                        cx.notify();
+                        view.send(Command::RemoveMany(selected.clone()), cx)
                     })),
                 )
-                .child(quiet(format!("{} selected", selected.len()), palette).text_xs())
-                .when(!selected.is_empty(), |el| {
-                    el.children([(true, "Pause"), (false, "Resume")].map(|(paused, label)| {
-                        let ids = selected.clone();
-                        button(("bulk-pause", usize::from(paused)), label, palette, false).on_click(
-                            cx.listener(move |view, _, _, cx| {
-                                view.send(Command::PauseMany(ids.clone(), paused), cx)
-                            }),
-                        )
-                    }))
-                    .child(
-                        button("bulk-remove", "Remove from Fero", palette, false)
-                            .tooltip(make_tooltip("Keep downloaded files", palette))
-                            .on_click(cx.listener(move |view, _, _, cx| {
-                                view.send(Command::RemoveMany(selected.clone()), cx)
-                            })),
-                    )
-                })
             })
+            .child(self.selection_mode_button(palette, cx))
     }
 }
 

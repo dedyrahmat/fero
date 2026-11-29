@@ -91,24 +91,28 @@ Library screenshots at 1060×700 and 480×540, dark and light, showed the three 
 
 Boards: Library, Select mode, Library states, Narrow.
 
-- [ ] Sidebar and icon rail (`sidebar`, desktop.rs:1369).
-- [ ] Toolbar, search, sort menu, column headers, rows, empty and no-match states (:1549-2078).
-- [ ] Row progress as a segmented bar filled left to right (`ProgressTrack::paint`, motion.rs:158-197). Keep the animation. Don't imitate real piece data.
-- [ ] Select-mode toolbar (management.rs:717).
-- [ ] Footer and graphs (desktop.rs:2789-2930, :4326-4396).
+- [x] Sidebar and icon rail (`src/desktop.rs`).
+- [x] Toolbar, search, sort menu, column headers, rows, empty and no-match states (`src/desktop.rs`).
+- [x] Animated row progress as a segmented bar filled left to right from aggregate progress (`src/desktop/motion.rs`).
+- [x] Select-mode toolbar (`src/desktop/management.rs`).
+- [x] Footer and graphs (`src/desktop.rs`).
 
 **Done when:** gate passes; screenshots match; search, scrolling and selection stay responsive with 1,000 transfers.
+
+**Result (macOS 15.8.3):** formatting, locked build, 5 desktop tests and 28 engine tests passed (2 ignored). Checked the Library against the boards at 1060×700 and 480×540 in dark and light, including native Tab focus. In a temporary 1,000-transfer library, scrolling, searching for a single match, and selecting all 1,000 visible rows stayed responsive. The manual loopback run showed live progress, rate, ETA and traffic history; Fero resumed after restart and both the download and second peer matched the source byte for byte. Local captures are in `.native/phase3-qa/shots/`.
 
 ### Phase 4: Inspector and dialogs
 
 Boards: Library inspector, Trackers, Peers, both Add Torrent boards, Transfer Options.
 
-- [ ] Inspector tabs, Overview, Files, Peers, Trackers (desktop.rs:2160-2789). Tab icons sit beside labels and fit the panel width. Restyle the existing piece map.
-- [ ] Add Torrent and file review (:2932-3627).
-- [ ] Editor dialogs (management.rs:490-720).
-- [ ] The delete confirmation stays the system dialog.
+- [x] Inspector tabs, Overview, Files, Peers, Trackers (desktop.rs:2160-2789). Tab icons sit beside labels and fit the panel width. Restyle the existing piece map.
+- [x] Add Torrent and file review (:2932-3627).
+- [x] Editor dialogs (management.rs:490-720).
+- [x] The delete confirmation stays the system dialog.
 
 **Done when:** gate passes; the magnet and `.torrent` add flows work by keyboard only; no button label wraps.
+
+**Result (macOS 15.8.3):** formatting, locked build, 5 desktop tests and 28 engine tests passed (2 ignored). Compared the inspector and dialogs with the boards at 1060×700 and 480×540 in light and dark, with native Tab focus visible and button labels on one line. Added a two-file transfer by keyboard from both a magnet (metadata from a loopback peer) and a `.torrent` (via the macOS file picker), and verified that both were saved. Confirmed that Delete Files opens the macOS confirmation and canceled it. Local captures are in `.native/phase4-qa/shots/`.
 
 ### Phase 5: Settings
 
