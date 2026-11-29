@@ -48,6 +48,7 @@ struct Palette {
     select: Rgba,
     accent: Rgba,
     on_accent: Rgba,
+    accent_ink: Rgba,
     download: Rgba,
     danger: Rgba,
     seed: Rgba,
@@ -61,6 +62,14 @@ struct Palette {
 }
 
 impl Palette {
+    /// Fill for an unticked box or radio. With no border, this alone has to show the control.
+    fn unticked(self) -> Rgba {
+        Rgba {
+            a: 0.65,
+            ..self.quiet
+        }
+    }
+
     fn new(appearance: WindowAppearance, theme: Theme, accent: Accent) -> Self {
         let dark = match theme {
             Theme::System => matches!(
@@ -71,62 +80,57 @@ impl Palette {
             Theme::Dark => true,
         };
         let color = |light, night| rgb(if dark { night } else { light });
-        let harbor = accent == Accent::Harbor;
-        let surface = |warm_light, warm_dark, harbor_light, harbor_dark| {
-            if harbor {
-                color(harbor_light, harbor_dark)
-            } else {
-                color(warm_light, warm_dark)
-            }
-        };
-        let (accent, on_accent, select) = match accent {
-            Accent::Harbor => (
-                color(0x173d70, 0x7cede1),
-                color(0xf1f8ff, 0x0b2a36),
-                color(0xe1edf9, 0x20384c),
+        // `accent` fills controls. `accent_ink` is the shade that stays readable as text on the surfaces.
+        let (accent, accent_ink, select) = match accent {
+            Accent::Signal => (
+                rgb(0xc6f24e),
+                color(0x4a6600, 0xc6f24e),
+                color(0xddebb5, 0x283318),
             ),
-            Accent::Ember => (
-                color(0xa33f27, 0xf99875),
-                color(0xfff9f2, 0x301811),
-                color(0xf6e9df, 0x352923),
+            Accent::Tide => (
+                rgb(0x5ed0e6),
+                color(0x0b6475, 0x5ed0e6),
+                color(0xcaeaf1, 0x16323a),
             ),
-            Accent::Sage => (
-                color(0x39654d, 0xa4c8a9),
-                color(0xf9fff7, 0x172a1e),
-                color(0xe8efe5, 0x2c3930),
+            Accent::Flare => (
+                rgb(0xff9156),
+                color(0x9a3e0b, 0xff9156),
+                color(0xfbdccb, 0x38261b),
             ),
-            Accent::Indigo => (
-                color(0x514e89, 0xbab5ec),
-                color(0xfaf9ff, 0x252143),
-                color(0xedeaf5, 0x373147),
+            Accent::Iris => (
+                rgb(0xb9a6ff),
+                color(0x5238b8, 0xb9a6ff),
+                color(0xe3dcfb, 0x2a2542),
             ),
         };
         Self {
-            paper: surface(0xfdfbf7, 0x201d1a, 0xf6faff, 0x101b2a),
-            rail: surface(0xf3eee6, 0x25211e, 0xeaf2fb, 0x152337),
-            chrome: surface(0xf9f4ec, 0x292421, 0xf0f6fd, 0x192a3f),
-            field: surface(0xf7f2ea, 0x292522, 0xeef5fd, 0x192b40),
-            ink: surface(0x29231f, 0xf5eee5, 0x122741, 0xf1f8ff),
-            quiet: surface(0x6e6257, 0xb8a99c, 0x495f77, 0xa7bdd3),
-            line: surface(0xe6ded3, 0x403731, 0xd6e3f0, 0x2b415a),
-            outline: surface(0xd4c8bb, 0x51453c, 0xb3c8dd, 0x405873),
-            focus_ring: surface(0x7f7368, 0xb1a396, 0x246483, 0x7cede1),
-            hover: surface(0xf5eee5, 0x2d2723, 0xe3effa, 0x20344b),
+            paper: color(0xeef0ec, 0x0e1012),
+            rail: color(0xffffff, 0x15181b),
+            chrome: color(0xf7f8f5, 0x121518),
+            field: color(0xe0e4dc, 0x262c31),
+            ink: color(0x14171a, 0xecede8),
+            quiet: color(0x4d5459, 0xa0a7ad),
+            line: color(0xdde1da, 0x23292d),
+            outline: color(0xbcc3b9, 0x3a424a),
+            focus_ring: accent_ink,
+            hover: color(0xd2d8ce, 0x2f363c),
             select,
             accent,
-            on_accent,
-            download: surface(0xa33f27, 0xf99875, 0x075963, 0x7cede1),
-            danger: color(0x9c382f, 0xffa49a),
-            seed: color(0x356951, 0xa4c8a9),
-            amber: surface(0x805a29, 0xdfb587, 0x785414, 0xffe09f),
-            blue: color(0x4e6179, 0xb0bfd6),
+            on_accent: rgb(0x0e1012),
+            accent_ink,
+            // State colour, not accent: Flare and Iris would match the error and file-list colours.
+            download: color(0x4a6600, 0xc6f24e),
+            danger: color(0x9a370b, 0xff9156),
+            seed: color(0x1a5c9e, 0x73b8ff),
+            amber: color(0x705400, 0xe8c766),
+            blue: color(0x5238b8, 0xb9a6ff),
             tile_colors: [
-                (color(0xf6e5d9, 0x442d24), color(0xa33f27, 0xf99875)),
-                (color(0xe7efe4, 0x303b31), color(0x356951, 0xa4c8a9)),
-                (color(0xf0e8d7, 0x3e3226), color(0x805a29, 0xdfb587)),
-                (color(0xe8ecf0, 0x30323b), color(0x4e6179, 0xb0bfd6)),
+                (color(0xfbe5d8, 0x2e2119), color(0x9a370b, 0xff9156)),
+                (color(0xdcebfa, 0x17263a), color(0x1a5c9e, 0x73b8ff)),
+                (color(0xf4ebcb, 0x2c2716), color(0x705400, 0xe8c766)),
+                (color(0xe8e2fb, 0x242038), color(0x5238b8, 0xb9a6ff)),
             ],
-            track: surface(0xe9e1d6, 0x413630, 0xd9e6f4, 0x2a3f58),
+            track: color(0xd5dad2, 0x262b30),
             interactive: true,
             motion: true,
             keyboard_focus: false,
@@ -145,6 +149,10 @@ const FILTERS: [&str; 9] = [
     "Queued",
     "Ratio reached",
 ];
+const BODY_FONT: &str = "Fero Onest";
+const HEADING_FONT: &str = "Fero Bricolage";
+/// Rates, sizes, counts and paths.
+const MONO_FONT: &str = "Fero Mono";
 const FILTER_ICONS: [&str; FILTERS.len()] = [
     "list",
     "arrow-down",
@@ -350,26 +358,28 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) -> Self {
         let text = cx.text_system();
-        // GPUI matches named faces, so use fixed weights from the mockup's variable fonts.
-        let body = text
-            .add_fonts(vec![
-                Cow::Borrowed(include_bytes!("../design/fonts/DM-Sans-Regular.ttf")),
-                Cow::Borrowed(include_bytes!("../design/fonts/DM-Sans-Bold.ttf")),
-            ])
+        // GPUI matches named faces, so these are fixed weights cut from the variable fonts.
+        macro_rules! faces {
+            ($($file:literal),+) => {
+                vec![$(Cow::Borrowed(
+                    include_bytes!(concat!("../design/fonts/", $file, ".ttf")).as_slice(),
+                )),+]
+            };
+        }
+        let loaded = text
+            .add_fonts(faces!(
+                "Fero-Onest-Regular",
+                "Fero-Onest-SemiBold",
+                "Fero-Onest-Bold",
+                "Fero-Bricolage-Bold",
+                "Fero-Mono-Regular",
+                "Fero-Mono-Bold"
+            ))
             .is_ok();
-        let heading = text
-            .add_fonts(vec![Cow::Borrowed(include_bytes!(
-                "../design/fonts/Instrument-Sans-Semibold.ttf"
-            ))])
-            .is_ok();
-        let mut body_font = font(if body {
-            "Fero DM Sans"
-        } else {
-            ".SystemUIFont"
-        });
+        let mut body_font = font(if loaded { BODY_FONT } else { ".SystemUIFont" });
         body_font.features = FontFeatures(Arc::new(vec![("tnum".into(), 1)]));
-        let heading_font = if heading {
-            font("Fero Instrument Sans")
+        let heading_font = if loaded {
+            font(HEADING_FONT)
         } else {
             body_font.clone()
         };
@@ -1495,7 +1505,7 @@ impl Desktop {
                             let active = index == self.filter;
                             let icon_palette = if active {
                                 Palette {
-                                    quiet: palette.accent,
+                                    quiet: palette.accent_ink,
                                     ..palette
                                 }
                             } else {
@@ -1513,6 +1523,7 @@ impl Desktop {
                                     .child(div().flex_1().child(label))
                                     .child(
                                         div()
+                                            .font_family(MONO_FONT)
                                             .text_xs()
                                             .text_color(palette.quiet)
                                             .child(count.to_string()),
@@ -1520,7 +1531,7 @@ impl Desktop {
                             };
                             item.when(active, |el| {
                                 el.bg(palette.select)
-                                    .text_color(palette.accent)
+                                    .text_color(palette.accent_ink)
                                     .font_weight(FontWeight::BOLD)
                             })
                             .on_click(cx.listener(
@@ -1914,6 +1925,7 @@ impl Desktop {
             div()
                 .flex()
                 .gap(px(6.))
+                .font_family(MONO_FONT)
                 .text_size(px(if columns.stacked { 10. } else { 12. }))
                 .line_height(px(16.))
                 .font_weight(FontWeight::SEMIBOLD)
@@ -1961,6 +1973,7 @@ impl Desktop {
                     .when(row.size > 0, |el| {
                         el.child(
                             div()
+                                .font_family(MONO_FONT)
                                 .text_color(palette.quiet)
                                 .child(format!("·  {}", quantity(row.size))),
                         )
@@ -1991,7 +2004,7 @@ impl Desktop {
             .rounded(px(CARD_RADIUS))
             .when(columns.inline_actions, |el| el.rounded_full())
             .border_1()
-            .border_color(palette.line)
+            .border_color(gpui::transparent_black())
             .bg(palette.paper.blend(Rgba {
                 a: 0.17,
                 ..palette.rail
@@ -2000,11 +2013,7 @@ impl Desktop {
             .when(row.name.len() > 48, |el| {
                 el.tooltip(make_tooltip(row.name.clone(), palette))
             })
-            .when(selected || bulk_checked, |el| {
-                el.bg(palette.select)
-                    .border_color(palette.outline)
-                    .shadow_sm()
-            })
+            .when(selected || bulk_checked, |el| el.bg(palette.select))
             .when(selected && palette.keyboard_focus, |el| {
                 el.border_color(palette.focus_ring)
             })
@@ -2052,6 +2061,7 @@ impl Desktop {
                             .w(px(columns.rate))
                             .items_end()
                             .gap(px(4.))
+                            .font_family(MONO_FONT)
                             .text_size(px(12.))
                             .line_height(px(16.))
                             .child(div().font_weight(FontWeight::BOLD).child(
@@ -2318,6 +2328,7 @@ impl Desktop {
                                 },
                                 palette,
                             )
+                            .font_family(MONO_FONT)
                             .pb_1()
                             .text_right()
                             .text_size(px(11.)),
@@ -2355,6 +2366,7 @@ impl Desktop {
                                         .child(quiet(label, palette).text_size(px(11.)))
                                         .child(
                                             div()
+                                                .font_family(MONO_FONT)
                                                 .font_weight(FontWeight::BOLD)
                                                 .child(rate(bytes.into())),
                                         )
@@ -2497,7 +2509,7 @@ impl Desktop {
                                     .right(px(10.))
                                     .h(px(2.))
                                     .rounded_full()
-                                    .bg(palette.accent),
+                                    .bg(palette.accent_ink),
                             )
                         })
                         .on_click(cx.listener(move |view, _, _, cx| {
@@ -2575,6 +2587,7 @@ impl Desktop {
                     .gap_1()
                     .child(
                         div()
+                            .font_family(MONO_FONT)
                             .text_xs()
                             .font_weight(FontWeight::BOLD)
                             .child(peer.endpoint.clone()),
@@ -2602,6 +2615,7 @@ impl Desktop {
                             .flex()
                             .justify_between()
                             .gap_2()
+                            .font_family(MONO_FONT)
                             .text_xs()
                             .child(icon_label(
                                 "arrow-down",
@@ -2747,15 +2761,23 @@ impl Desktop {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(div().text_sm().child(file.path.clone()))
-                    .child(quiet(
-                        format!(
-                            "{} · {}",
-                            quantity(file.size),
-                            if file.selected { "Selected" } else { "Skipped" }
-                        ),
-                        palette,
-                    ))
+                    .child(
+                        div()
+                            .font_family(MONO_FONT)
+                            .text_sm()
+                            .child(file.path.clone()),
+                    )
+                    .child(
+                        quiet(
+                            format!(
+                                "{} · {}",
+                                quantity(file.size),
+                                if file.selected { "Selected" } else { "Skipped" }
+                            ),
+                            palette,
+                        )
+                        .font_family(MONO_FONT),
+                    )
                     .child(div().flex().flex_wrap().gap_1().children(
                         [(0, "Skip"), (1, "Low"), (4, "Normal"), (7, "High")].map(
                             |(priority, label)| {
@@ -2788,7 +2810,7 @@ impl Desktop {
 
     fn footer(&self, visible: usize, palette: Palette, cx: &Context<Self>) -> Div {
         let rates = [
-            ("arrow-down", "Download", palette.accent),
+            ("arrow-down", "Download", palette.accent_ink),
             ("arrow-up", "Upload", palette.seed),
         ]
         .into_iter()
@@ -2817,7 +2839,7 @@ impl Desktop {
             .bg(palette.chrome)
             .text_color(palette.quiet)
             .text_size(px(11.))
-            .child(count)
+            .child(div().font_family(MONO_FONT).child(count))
             .child(
                 div()
                     .flex()
@@ -2833,6 +2855,7 @@ impl Desktop {
                             .child(label)
                             .child(
                                 div()
+                                    .font_family(MONO_FONT)
                                     .text_color(palette.ink)
                                     .font_weight(FontWeight::BOLD)
                                     .child(rate(bytes)),
@@ -2865,7 +2888,7 @@ impl Desktop {
                     div()
                         .bg(palette.chrome)
                         .shadow(vec![gpui::BoxShadow {
-                            color: rgba(0x1a110e40).into(),
+                            color: rgba(0x00000040).into(),
                             offset: point(px(0.), px(-4.)),
                             blur_radius: px(13.),
                             spread_radius: px(0.),
@@ -2905,6 +2928,7 @@ impl Desktop {
                                                 .child(icon_label(arrow, label, color).text_xs())
                                                 .child(
                                                     div()
+                                                        .font_family(MONO_FONT)
                                                         .text_xs()
                                                         .font_weight(FontWeight::BOLD)
                                                         .child(rate(current)),
@@ -2912,6 +2936,7 @@ impl Desktop {
                                         )
                                         .child(
                                             quiet(format!("Peak {}", rate(peak)), palette)
+                                                .font_family(MONO_FONT)
                                                 .text_xs(),
                                         )
                                         .child(rate_plot(
@@ -2947,8 +2972,6 @@ impl Desktop {
             .p(px(3.))
             .rounded_full()
             .bg(palette.field)
-            .border_1()
-            .border_color(palette.outline)
             .children(
                 [
                     (AddMode::Magnet, "Magnet link"),
@@ -2962,9 +2985,7 @@ impl Desktop {
                         .py_1()
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .when(mode == draft.mode, |el| {
-                            el.bg(palette.paper).border_color(palette.line)
-                        })
+                        .when(mode == draft.mode, |el| el.bg(palette.paper))
                         .when(mode != draft.mode, |el| el.text_color(palette.quiet))
                         .child(label)
                         .on_click(
@@ -3027,18 +3048,17 @@ impl Desktop {
                                                         .justify_center()
                                                         .size(px(15.))
                                                         .rounded_full()
-                                                        .border_1()
-                                                        .border_color(if active {
+                                                        .bg(if active {
                                                             palette.accent
                                                         } else {
-                                                            palette.outline
+                                                            palette.unticked()
                                                         })
                                                         .when(active, |el| {
                                                             el.child(
                                                                 div()
                                                                     .size(px(7.))
                                                                     .rounded_full()
-                                                                    .bg(palette.accent),
+                                                                    .bg(palette.on_accent),
                                                             )
                                                         }),
                                                 )
@@ -3091,13 +3111,11 @@ impl Desktop {
                 .rounded(px(CARD_RADIUS))
                 .when(has_file, |el| el.rounded_full())
                 .bg(palette.field)
-                .border_1()
-                .border_color(palette.outline)
                 .when(!has_file, |el| el.flex_col().py(px(15.)).text_center())
                 .when(!busy, |el| el.on_drop(cx.listener(Self::dropped)))
                 .drag_over::<ExternalPaths>(move |style, paths, _, _| {
                     if !busy && paths.paths().iter().any(|path| is_torrent(path)) {
-                        style.border_color(palette.accent).bg(palette.select)
+                        style.bg(palette.select)
                     } else {
                         style
                     }
@@ -3112,8 +3130,8 @@ impl Desktop {
                             .size(px(32.))
                             .rounded_full()
                             .bg(palette.select)
-                            .text_color(palette.accent)
-                            .child(icon("arrow-down", palette.accent, 17.)),
+                            .text_color(palette.accent_ink)
+                            .child(icon("arrow-down", palette.accent_ink, 17.)),
                     )
                 })
                 .child(
@@ -3195,7 +3213,7 @@ impl Desktop {
                         .items_center()
                         .gap_2()
                         .child(motion::pending(
-                            palette.accent,
+                            palette.accent_ink,
                             palette.motion && window.is_window_active(),
                         ))
                         .child(quiet("Contacting peers for the file list…", palette)),
@@ -3249,7 +3267,10 @@ impl Desktop {
             .when_some(draft.error.as_ref(), |el, error| {
                 el.child(
                     field_box(palette)
-                        .border_color(palette.danger)
+                        .bg(Rgba {
+                            a: 0.14,
+                            ..palette.danger
+                        })
                         .text_sm()
                         .text_color(palette.danger)
                         .child(error.clone()),
@@ -3405,14 +3426,17 @@ impl Desktop {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child("Files to download"),
                     )
-                    .child(quiet(
-                        format!(
-                            "{} of {} selected",
-                            draft.files.len() - draft.skipped.len(),
-                            draft.files.len()
-                        ),
-                        palette,
-                    )),
+                    .child(
+                        quiet(
+                            format!(
+                                "{} of {} selected",
+                                draft.files.len() - draft.skipped.len(),
+                                draft.files.len()
+                            ),
+                            palette,
+                        )
+                        .font_family(MONO_FONT),
+                    ),
             )
             .child(
                 div()
@@ -3526,6 +3550,7 @@ impl Desktop {
                                         ),
                                         palette,
                                     )
+                                    .font_family(MONO_FONT)
                                     .flex_none(),
                                 ),
                         )
@@ -3533,6 +3558,7 @@ impl Desktop {
                             el.child(
                                 div()
                                     .id("review-path")
+                                    .font_family(MONO_FONT)
                                     .text_xs()
                                     .line_clamp(2)
                                     .tooltip(make_tooltip(path.clone(), palette))
@@ -3607,6 +3633,7 @@ impl Desktop {
                     .when_some(folder, |el, folder| {
                         el.child(
                             quiet(folder.to_owned(), palette)
+                                .font_family(MONO_FONT)
                                 .line_height(px(15.))
                                 .max_w_full()
                                 .truncate(),
@@ -4027,7 +4054,22 @@ fn button(
             palette.field
         })
         .when(primary, |el| el.text_color(palette.on_accent).shadow_sm())
-        .when(!primary, |el| el.border_color(palette.outline))
+        .when(
+            primary && palette.interactive && palette.keyboard_focus,
+            |el| {
+                // An edge ring vanishes into the fill or the page, so leave a gap and ring outside it.
+                el.focus(move |el| {
+                    el.border_color(palette.on_accent)
+                        .shadow(vec![gpui::BoxShadow {
+                            color: palette.accent_ink.into(),
+                            offset: gpui::point(px(0.), px(0.)),
+                            // GPUI draws nothing at zero blur.
+                            blur_radius: px(0.5),
+                            spread_radius: px(2.),
+                        }])
+                })
+            },
+        )
         .child(label)
 }
 
@@ -4048,8 +4090,9 @@ fn field_box(palette: Palette) -> Div {
         .py_1p5()
         .rounded(px(18.))
         .bg(palette.field)
+        // Invisible until a caller colours it as the focus ring.
         .border_1()
-        .border_color(palette.outline)
+        .border_color(gpui::transparent_black())
 }
 
 fn heading_size(width: gpui::Pixels, minimum: f32) -> f32 {
@@ -4090,13 +4133,8 @@ fn checkmark(checked: bool, palette: Palette) -> Div {
         .items_center()
         .justify_center()
         .size(px(17.))
-        .rounded_full()
-        .border_1()
-        .border_color(if checked {
-            palette.accent
-        } else {
-            palette.quiet
-        })
+        .rounded(px(6.))
+        .when(!checked, |el| el.bg(palette.unticked()))
         .when(checked, |el| {
             el.bg(palette.accent)
                 .text_color(palette.on_accent)
@@ -4133,6 +4171,8 @@ struct Tooltip(gpui::SharedString, Palette);
 impl Render for Tooltip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         field_box(self.1)
+            // A tooltip is its own view, so it does not inherit the window's font.
+            .font_family(BODY_FONT)
             .max_w(px(310.))
             .text_sm()
             .text_color(self.1.ink)
@@ -4163,20 +4203,13 @@ fn nav_icon(
         .tooltip(make_tooltip(label, palette))
 }
 
-fn settings_row(label: &'static str, palette: Palette) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .pt_3()
-        .border_t_1()
-        .border_color(palette.line)
-        .child(
-            div()
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(label),
-        )
+fn settings_row(label: &'static str) -> Div {
+    div().flex().flex_col().gap_2().pt_3().child(
+        div()
+            .text_sm()
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(label),
+    )
 }
 
 fn file_parts(path: &str) -> (&str, Option<&str>) {
@@ -4207,7 +4240,7 @@ fn detail(label: &'static str, value: String, palette: Palette) -> Div {
         .gap_2()
         .text_sm()
         .child(div().text_color(palette.quiet).child(label))
-        .child(div().text_right().child(value))
+        .child(div().text_right().font_family(MONO_FONT).child(value))
 }
 
 fn progress(row: &Transfer, height: f32, palette: Palette) -> ProgressTrack {
@@ -4220,6 +4253,7 @@ fn progress(row: &Transfer, height: f32, palette: Palette) -> ProgressTrack {
         fill: match row.state.as_str() {
             "Seeding" => palette.seed,
             "Downloading" => palette.download,
+            "Waiting for peers" => palette.amber,
             "Error" => palette.danger,
             _ => palette.quiet,
         },
@@ -4256,11 +4290,14 @@ fn download_pieces(map: &PieceMap, panel_width: gpui::Pixels, palette: Palette) 
                         .child("Torrent pieces"),
                 )
                 .child(
-                    quiet(format!("{} each", quantity(map.piece_size.into())), palette).text_xs(),
+                    quiet(format!("{} each", quantity(map.piece_size.into())), palette)
+                        .font_family(MONO_FONT)
+                        .text_xs(),
                 ),
         )
         .child(
             div()
+                .font_family(MONO_FONT)
                 .text_xs()
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(format!("{} of {} pieces", map.have, map.total)),
@@ -4397,6 +4434,7 @@ fn rate_axis(palette: Palette) -> Div {
     div()
         .flex()
         .justify_between()
+        .font_family(MONO_FONT)
         .child(quiet("60s ago", palette).text_size(px(11.)))
         .child(quiet("Now", palette).text_size(px(11.)))
 }
@@ -4405,7 +4443,7 @@ fn state_color(row: &Transfer, palette: Palette) -> Rgba {
     match row.state.as_str() {
         "Seeding" => palette.seed,
         "Downloading" => palette.download,
-        "Paused" | "Waiting for peers" => palette.amber,
+        "Waiting for peers" => palette.amber,
         "Fetching metadata" => palette.blue,
         "Error" => palette.danger,
         _ => palette.quiet,

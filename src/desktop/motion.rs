@@ -27,7 +27,7 @@ pub(super) fn reveal_dialog(
 
 pub(super) fn backdrop(enabled: bool) -> AnyElement {
     enter(
-        div().absolute().inset_0().bg(rgba(0x17130f80)),
+        div().absolute().inset_0().bg(rgba(0x06070899)),
         "dialog-backdrop",
         enabled,
         ENTRANCE,

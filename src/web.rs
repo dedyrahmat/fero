@@ -450,10 +450,11 @@ fn escape(text: &str) -> String {
 fn page(rows: Vec<Transfer>, accent: Accent, reduce_motion: bool) -> String {
     use crate::about;
     use std::fmt::Write;
-    let palette = if accent == Accent::Harbor {
-        "harbor"
-    } else {
-        "warm"
+    let palette = match accent {
+        Accent::Signal => "signal",
+        Accent::Tide => "tide",
+        Accent::Flare => "flare",
+        Accent::Iris => "iris",
     };
     let mut page = include_str!("web_page.html")
         .replace("FERO_PALETTE", palette)
@@ -511,7 +512,7 @@ fn page(rows: Vec<Transfer>, accent: Accent, reduce_motion: bool) -> String {
 #[cfg(test)]
 #[test]
 fn lan_page_includes_about_and_license_notices() {
-    let html = page(Vec::new(), Accent::Harbor, false);
+    let html = page(Vec::new(), Accent::Signal, false);
     assert!(html.contains("<summary>About Fero</summary>"));
     assert!(html.contains(&format!("Version {}", crate::about::VERSION)));
     assert!(html.contains("Solar Icons by 480 Design"));

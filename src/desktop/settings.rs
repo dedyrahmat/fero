@@ -82,7 +82,7 @@ impl Desktop {
                             .child(section.label())
                             .when(active, |el| {
                                 el.bg(palette.select)
-                                    .text_color(palette.accent)
+                                    .text_color(palette.accent_ink)
                                     .font_weight(FontWeight::BOLD)
                             })
                             .on_click(cx.listener(move |view, _, window, cx| {
@@ -228,7 +228,7 @@ impl Desktop {
             .child(self.heading("Credits", 18.))
             .child(about::CORE_CREDIT)
             .child(
-                "DM Sans and Instrument Sans by their project authors · SIL Open Font License 1.1.",
+                "Bricolage Grotesque, Onest, and JetBrains Mono by their project authors · SIL Open Font License 1.1.",
             )
             .child(about::SOLAR_CREDIT)
             .child(
@@ -265,8 +265,7 @@ impl Desktop {
             )
             .when(self.about_notices_open, |el| {
                 el.children(about::NOTICES.iter().map(|&(name, text)| {
-                    settings_row(name, palette)
-                        .child(div().w_full().min_w_0().text_sm().child(text))
+                    settings_row(name).child(div().w_full().min_w_0().text_sm().child(text))
                 }))
             })
     }
@@ -319,8 +318,11 @@ impl Desktop {
                     .min_w_0()
                     .flex_col()
                     .gap_1()
+                    .p_1()
+                    .rounded(px(22.))
                     .text_xs()
                     .font_weight(FontWeight::SEMIBOLD)
+                    .when(theme == prefs.theme, |el| el.bg(palette.select))
                     .child(
                         div()
                             .flex()
@@ -328,12 +330,6 @@ impl Desktop {
                             .h(px(58.))
                             .rounded(px(18.))
                             .overflow_hidden()
-                            .border_2()
-                            .border_color(if theme == prefs.theme {
-                                palette.accent
-                            } else {
-                                palette.outline
-                            })
                             .child(thumbnail(if theme == Theme::Dark {
                                 Theme::Dark
                             } else {
@@ -352,10 +348,10 @@ impl Desktop {
         );
         let palettes = div().flex().flex_wrap().gap_2().children(
             [
-                (Accent::Harbor, "Harbor Current"),
-                (Accent::Ember, "Ember"),
-                (Accent::Sage, "Sage"),
-                (Accent::Indigo, "Indigo"),
+                (Accent::Signal, "Signal"),
+                (Accent::Tide, "Tide"),
+                (Accent::Flare, "Flare"),
+                (Accent::Iris, "Iris"),
             ]
             .into_iter()
             .enumerate()
@@ -368,11 +364,10 @@ impl Desktop {
                     .min_h(px(32.))
                     .gap_1()
                     .text_xs()
-                    .bg(palette.field)
-                    .border_color(if accent == prefs.accent {
-                        palette.accent
+                    .bg(if accent == prefs.accent {
+                        palette.select
                     } else {
-                        palette.line
+                        palette.field
                     })
                     .child(label)
                     .child(div().size(px(9.)).rounded_full().bg(swatch.accent))
@@ -397,10 +392,10 @@ impl Desktop {
         );
         settings_card(palette)
             .child(themes)
-            .child(settings_row("Color palette", palette).child(palettes))
-            .child(settings_row("Transfer row spacing", palette).child(spacing))
+            .child(settings_row("Color palette").child(palettes))
+            .child(settings_row("Transfer row spacing").child(spacing))
             .child(
-                settings_row("Motion", palette).child(
+                settings_row("Motion").child(
                     checkbox(
                         "settings-motion",
                         "Reduce motion",
@@ -414,7 +409,7 @@ impl Desktop {
                 ),
             )
             .child(
-                settings_row("Focus mode", palette).child(
+                settings_row("Focus mode").child(
                     checkbox(
                         "settings-focus",
                         "Collapse sidebar",
@@ -437,14 +432,17 @@ impl Desktop {
         };
         settings_card(palette)
             .child(
-                settings_row("Default save folder", palette)
-                    .child(quiet(
-                        folder.as_ref().map_or_else(
-                            || "No folder is set".into(),
-                            |folder| format!("Saved folder: {}", folder.display()),
-                        ),
-                        palette,
-                    ))
+                settings_row("Default save folder")
+                    .child(
+                        quiet(
+                            folder.as_ref().map_or_else(
+                                || "No folder is set".into(),
+                                |folder| format!("Saved folder: {}", folder.display()),
+                            ),
+                            palette,
+                        )
+                        .font_family(super::MONO_FONT),
+                    )
                     .child(self.input(
                         "default-folder-frame",
                         &self.default_folder_field,
@@ -517,7 +515,7 @@ impl Desktop {
                     }),
             )
             .child(
-                settings_row("Before adding a magnet", palette).child(
+                settings_row("Before adding a magnet").child(
                     div().flex().flex_wrap().gap_2().children(
                         [(false, "Review files"), (true, "Skip file review")]
                             .into_iter()
@@ -539,8 +537,8 @@ impl Desktop {
                     ),
                 ),
             )
-            .child(settings_row("After adding", palette).child(
-                div().flex().flex_wrap().gap_2().children(
+            .child(
+                settings_row("After adding").child(div().flex().flex_wrap().gap_2().children(
                     [(false, "Start downloading"), (true, "Keep paused")].map(|(paused, label)| {
                         choice(
                             ("default-paused", usize::from(paused)),
@@ -553,8 +551,8 @@ impl Desktop {
                             view.save_preferences(cx);
                         }))
                     }),
-                ),
-            ))
+                )),
+            )
     }
 
     fn transfer_limits(&self, palette: Palette, cx: &Context<Self>) -> Div {
@@ -668,7 +666,7 @@ impl Desktop {
                                 palette,
                             ))
                             .children(self.management.watch_folders.iter().map(|path| {
-                                quiet(path.display().to_string(), palette)
+                                quiet(path.display().to_string(), palette).font_family(super::MONO_FONT)
                             }))
                             .when_some(self.management.watch_problem.as_ref(), |el, error| {
                                 el.child(quiet(error.clone(), palette).text_color(palette.danger))
@@ -1025,10 +1023,7 @@ fn settings_card(palette: Palette) -> Div {
         .gap_3()
         .min_w_0()
         .rounded(px(CARD_RADIUS))
-        .border_1()
-        .border_color(palette.line)
         .bg(palette.rail)
-        .shadow_sm()
         .p(px(18.))
 }
 

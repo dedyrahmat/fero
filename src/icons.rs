@@ -12,7 +12,7 @@ macro_rules! solar_icons {
         impl AssetSource for Icons {
             fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
                 let bytes: &[u8] = match path {
-                    BRAND => BRAND_SVG.as_bytes(),
+                    BRAND => include_bytes!("../design/brand/fero-mark.svg"),
                     $($name => include_bytes!(concat!("../design/icons/", $name, ".svg")),)+
                     _ => return Ok(None),
                 };

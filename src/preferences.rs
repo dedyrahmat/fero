@@ -13,10 +13,10 @@ pub enum Theme {
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum Accent {
     #[default]
-    Harbor,
-    Ember,
-    Sage,
-    Indigo,
+    Signal,
+    Tide,
+    Flare,
+    Iris,
 }
 
 #[derive(Clone, Default)]
@@ -79,10 +79,10 @@ impl Preferences {
                             _ => Theme::System,
                         },
                         accent: match row.get(1)? {
-                            1_i64 => Accent::Sage,
-                            2 => Accent::Indigo,
-                            3 => Accent::Harbor,
-                            _ => Accent::Ember,
+                            0_i64 => Accent::Flare,
+                            1 => Accent::Tide,
+                            2 => Accent::Iris,
+                            _ => Accent::Signal,
                         },
                         compact: row.get(2)?,
                         collapsed: row.get(3)?,
@@ -112,10 +112,10 @@ impl Preferences {
             Theme::Dark => 2,
         };
         let accent = match self.accent {
-            Accent::Ember => 0,
-            Accent::Sage => 1,
-            Accent::Indigo => 2,
-            Accent::Harbor => 3,
+            Accent::Flare => 0,
+            Accent::Tide => 1,
+            Accent::Iris => 2,
+            Accent::Signal => 3,
         };
         db.execute(
             "INSERT INTO preferences (id, theme, accent, compact, collapsed, start_immediately, start_paused, reduce_motion)
@@ -164,18 +164,37 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("library.sqlite3");
         let (db, defaults) = Preferences::open(&path)?;
-        assert!(defaults.theme == Theme::System && defaults.accent == Accent::Harbor);
-        assert!(Preferences::open(&path)?.1.accent == Accent::Harbor);
+        assert!(defaults.theme == Theme::System && defaults.accent == Accent::Signal);
+        assert!(Preferences::open(&path)?.1.accent == Accent::Signal);
+        // Numbers saved by earlier releases keep their slot under the new names.
+        for (stored, expected) in [
+            (0, Accent::Flare),
+            (1, Accent::Tide),
+            (2, Accent::Iris),
+            (3, Accent::Signal),
+            (99, Accent::Signal),
+        ] {
+            db.execute("UPDATE preferences SET accent = ?1 WHERE id = 1", [stored])?;
+            assert!(Preferences::open(&path)?.1.accent == expected, "{stored}");
+        }
+        for accent in [Accent::Signal, Accent::Tide, Accent::Flare, Accent::Iris] {
+            Preferences {
+                accent,
+                ..Preferences::default()
+            }
+            .save(&db)?;
+            assert!(Preferences::open(&path)?.1.accent == accent);
+        }
         db.execute_batch(
             "UPDATE preferences SET accent = 0 WHERE id = 1;
                           ALTER TABLE preferences DROP COLUMN reduce_motion;",
         )?;
         let (_, migrated) = Preferences::open(&path)?;
-        assert!(migrated.accent == Accent::Ember && !migrated.reduce_motion);
+        assert!(migrated.accent == Accent::Flare && !migrated.reduce_motion);
         assert!(!defaults.start_immediately);
         let settings = Preferences {
             theme: Theme::Dark,
-            accent: Accent::Indigo,
+            accent: Accent::Iris,
             compact: true,
             reduce_motion: true,
             collapsed: true,
@@ -188,7 +207,7 @@ mod tests {
         assert!(Preferences::save_folder(&db, Some(&dir.path().join("missing"))).is_err());
         drop(db);
         let (_, saved) = Preferences::open(&path)?;
-        assert!(saved.theme == Theme::Dark && saved.accent == Accent::Indigo);
+        assert!(saved.theme == Theme::Dark && saved.accent == Accent::Iris);
         assert!(saved.compact && saved.collapsed && saved.start_immediately && saved.start_paused);
         assert!(saved.reduce_motion);
         assert_eq!(saved.download_folder().as_deref(), Some(dir.path()));

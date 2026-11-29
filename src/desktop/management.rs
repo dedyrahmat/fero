@@ -541,7 +541,7 @@ impl Desktop {
                     )))
                     .map(|el| {
                         let EditTarget::Network(selected) = editor.target else { return el; };
-                        el.child(settings_row("Connection mode", palette).child(
+                        el.child(settings_row("Connection mode").child(
                             div().flex().flex_wrap().gap_2().children(
                                 [NetworkRoute::Direct, NetworkRoute::Socks5, NetworkRoute::Vpn]
                                     .into_iter().enumerate().map(|(index, route)| {

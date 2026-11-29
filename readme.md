@@ -45,6 +45,6 @@ Fero is in development. Desktop workflows have been tested on Intel macOS and Fe
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for local checks and pull requests, and [SECURITY.md](SECURITY.md) to report a vulnerability privately.
 
-Fero’s original work is licensed under the [MIT License](LICENSE). Third-party material retains its own terms, including the [Solar icon attribution](design/icons/ATTRIBUTION.md), the [DM Sans](design/fonts/DM-Sans-OFL.txt) and [Instrument Sans](design/fonts/Instrument-Sans-OFL.txt) font licenses, the [GPUI example license](src/GPUI-LICENSE-APACHE) for the adapted text field, and the [libtorrent notices](docs/licenses/libtorrent-2.1.2.txt) for upstream code in the native patches. See [dependency notices](docs/licenses/) for other bundled components.
+Fero’s original work is licensed under the [MIT License](LICENSE). Third-party material retains its own terms, including the [Solar icon attribution](design/icons/ATTRIBUTION.md), the [Bricolage Grotesque](design/fonts/Bricolage-Grotesque-OFL.txt), [Onest](design/fonts/Onest-OFL.txt), and [JetBrains Mono](design/fonts/JetBrains-Mono-OFL.txt) font licenses, the [GPUI example license](src/GPUI-LICENSE-APACHE) for the adapted text field, and the [libtorrent notices](docs/licenses/libtorrent-2.1.2.txt) for upstream code in the native patches. See [dependency notices](docs/licenses/) for other bundled components.
 
 *Fero* (FEH-roh) is Latin for “to carry, bring, bear.”

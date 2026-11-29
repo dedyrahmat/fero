@@ -5,10 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Fero</title>
 <style>
-:root{color-scheme:light dark;--paper:#fdfbf7;--card:#f8f1e8;--ink:#29231f;--line:#d4c8bb;--accent:#973a25;--button:#fff9f2}
-@media(prefers-color-scheme:dark){:root{--paper:#201d1a;--card:#292421;--ink:#f5eee5;--line:#51453c;--accent:#f99875;--button:#301811}}
-:root.harbor{--paper:#f6faff;--card:#eaf2fb;--ink:#122741;--line:#b3c8dd;--accent:#173d70;--button:#f1f8ff}
-@media(prefers-color-scheme:dark){:root.harbor{--paper:#101b2a;--card:#152337;--ink:#f1f8ff;--line:#405873;--accent:#7cede1;--button:#0b2a36}}
+:root{color-scheme:light dark;--paper:#eef0ec;--card:#fff;--ink:#14171a;--line:#bcc3b9;--accent:#4a6600;--button:#fff}
+:root.tide{--accent:#0b6475}
+:root.flare{--accent:#9a3e0b}
+:root.iris{--accent:#5238b8}
+@media(prefers-color-scheme:dark){
+:root{--paper:#0e1012;--card:#15181b;--ink:#ecede8;--line:#3a424a;--accent:#c6f24e;--button:#0e1012}
+:root.tide{--accent:#5ed0e6}
+:root.flare{--accent:#ff9156}
+:root.iris{--accent:#b9a6ff}
+}
 *{box-sizing:border-box}
 body{margin:0;background:var(--paper);color:var(--ink);font:1rem/1.45 system-ui,sans-serif}
 main{max-width:48rem;margin:auto;padding:clamp(.9rem,4vw,1.5rem)}
