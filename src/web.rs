@@ -463,7 +463,16 @@ fn page(rows: Vec<Transfer>, accent: Accent, reduce_motion: bool) -> String {
             if reduce_motion { "reduced" } else { "auto" },
         )
         .replace("<!-- FERO_BRAND -->", BRAND_SVG);
-    if rows.is_empty() {
+    let total = rows.len();
+    let active = rows
+        .iter()
+        .filter(|row| matches!(row.state.as_str(), "Downloading" | "Seeding"))
+        .count();
+    let _ = write!(
+        page,
+        "<section aria-labelledby='transfer-heading'><h2 id='transfer-heading' class='eyebrow'>Transfers · {active} active of {total}</h2>"
+    );
+    if total == 0 {
         page.push_str("<p>No transfers yet.</p>");
     }
     for row in rows {
@@ -472,24 +481,44 @@ fn page(rows: Vec<Transfer>, accent: Accent, reduce_motion: bool) -> String {
         } else {
             0.0
         };
-        let (action, label, pending) = if row.paused {
-            ("resume", "Resume", "Resuming…")
+        let (action, label, pending, symbol) = if row.paused {
+            (
+                "resume",
+                "Resume",
+                "Resuming…",
+                include_str!("../design/icons/play.svg"),
+            )
         } else {
-            ("pause", "Pause", "Pausing…")
+            (
+                "pause",
+                "Pause",
+                "Pausing…",
+                include_str!("../design/icons/pause.svg"),
+            )
+        };
+        let state = match row.state.as_str() {
+            "Downloading" => "downloading",
+            "Seeding" => "seeding",
+            _ => "",
         };
         let _ = write!(
             page,
-            "<article><h2>{}</h2><progress aria-label='Transfer progress' max='100' value='{progress:.1}'></progress><div class='row'><p>{} · {progress:.1}% · ↓ {:.1} / ↑ {:.1} KiB/s</p><form action='/{action}' method='post'><input type='hidden' name='id' value='{}'><button data-pending='{pending}'>{label}</button></form></div></article>",
-            escape(&row.name),
+            "<article class='{state}'><div><h3>{name}</h3>\
+             <progress aria-label='Progress for {name}' max='100' value='{progress:.1}'></progress>\
+             <p class='transfer-meta'><strong>{}</strong> · {progress:.1}% · ↓ {:.1} / ↑ {:.1} KiB/s</p></div>\
+             <form action='/{action}' method='post'><input type='hidden' name='id' value='{}'>\
+             <button class='transfer-action' data-pending='{pending}' aria-label='{label} {name}' title='{label}'>\
+             <span aria-hidden='true'>{symbol}</span></button></form></article>",
             escape(&row.state),
             f64::from(row.download_rate) / 1024.0,
             f64::from(row.upload_rate) / 1024.0,
             row.id,
+            name = escape(&row.name),
         );
     }
     let _ = write!(
         page,
-        "<footer><details><summary>About Fero</summary><p>Version {} · Local network controls for the Fero BitTorrent client.</p><p>{}</p><p>{}</p><p>{} <a href='{}' rel='noreferrer'>Solar Icons source</a> · <a href='{}' rel='noreferrer'>CC BY 4.0 license</a></p><details><summary>License notices</summary>",
+        "</section><footer><details><summary class='eyebrow'>About Fero</summary><p>Version {} · Local network controls for the Fero BitTorrent client.</p><p>{}</p><p>{}</p><p>{} <a href='{}' rel='noreferrer'>Solar Icons source</a> · <a href='{}' rel='noreferrer'>CC BY 4.0 license</a></p><details><summary>License notices</summary>",
         about::VERSION,
         escape(about::NAME_ORIGIN),
         escape(about::CORE_CREDIT),
@@ -513,7 +542,7 @@ fn page(rows: Vec<Transfer>, accent: Accent, reduce_motion: bool) -> String {
 #[test]
 fn lan_page_includes_about_and_license_notices() {
     let html = page(Vec::new(), Accent::Signal, false);
-    assert!(html.contains("<summary>About Fero</summary>"));
+    assert!(html.contains("<summary class='eyebrow'>About Fero</summary>"));
     assert!(html.contains(&format!("Version {}", crate::about::VERSION)));
     assert!(html.contains("Solar Icons by 480 Design"));
     for &(name, text) in crate::about::NOTICES {

@@ -1,14 +1,14 @@
 const pendingButtons = new Map();
 
 function setPending(button, message) {
-    pendingButtons.set(button, button.textContent);
+    pendingButtons.set(button, [...button.childNodes]);
     button.disabled = true;
     button.setAttribute("aria-busy", "true");
     button.textContent = message;
 }
 
 function clearPending(button) {
-    button.textContent = pendingButtons.get(button);
+    button.replaceChildren(...pendingButtons.get(button));
     button.disabled = false;
     button.removeAttribute("aria-busy");
     pendingButtons.delete(button);

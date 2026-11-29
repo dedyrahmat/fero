@@ -5,36 +5,49 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Fero</title>
 <style>
-:root{color-scheme:light dark;--paper:#eef0ec;--card:#fff;--ink:#14171a;--line:#bcc3b9;--accent:#4a6600;--button:#fff}
+:root{color-scheme:light dark;--paper:#eef0ec;--card:#fff;--field:#e2e6df;--ink:#14171a;--quiet:#515b61;--line:#a5ada4;--accent:#4a6600;--button:#fff;--seed:#245e99}
 :root.tide{--accent:#0b6475}
 :root.flare{--accent:#9a3e0b}
 :root.iris{--accent:#5238b8}
 @media(prefers-color-scheme:dark){
-:root{--paper:#0e1012;--card:#15181b;--ink:#ecede8;--line:#3a424a;--accent:#c6f24e;--button:#0e1012}
+:root{--paper:#0e1012;--card:#15181b;--field:#262b30;--ink:#ecede8;--quiet:#aab5be;--line:#646d74;--accent:#c6f24e;--button:#0e1012;--seed:#78b9ff}
 :root.tide{--accent:#5ed0e6}
 :root.flare{--accent:#ff9156}
 :root.iris{--accent:#b9a6ff}
 }
 *{box-sizing:border-box}
 body{margin:0;background:var(--paper);color:var(--ink);font:1rem/1.45 system-ui,sans-serif}
-main{max-width:48rem;margin:auto;padding:clamp(.9rem,4vw,1.5rem)}
-header,.row{display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap}
-h1{display:flex;align-items:center;gap:.45rem;font-size:clamp(1.85rem,5vw,2.4rem);letter-spacing:-.045em;margin:0}
-h1 svg{display:block;width:2.65rem;height:2.65rem;flex:none}
-h2{font-size:1.15rem;margin:0 0 .6rem;overflow-wrap:anywhere}
-article,section{min-width:0;padding:clamp(.85rem,3vw,1.2rem);margin:.85rem 0 0;border:1px solid var(--line);border-radius:1.1rem;background:var(--card)}
+main{max-width:42rem;min-height:100svh;margin:auto;padding:clamp(.9rem,4vw,1.5rem);display:flex;flex-direction:column}
+header,.add-row{display:flex;align-items:center;justify-content:space-between;gap:.5rem;flex-wrap:wrap}
+h1{display:flex;align-items:center;gap:.6rem;font-size:1.35rem;letter-spacing:-.04em;margin:0}
+h1 svg{display:block;width:2.2rem;height:2.2rem;flex:none}
+h2,h3{font-size:.95rem;margin:0;overflow-wrap:anywhere}
+.add-panel,article{min-width:0;padding:.85rem;border-radius:1.15rem;background:var(--card)}
+.add-panel{margin:1rem 0}
 form{margin:0}
-section form+form{margin-top:.85rem}
-label{display:block;margin-bottom:.35rem;font-weight:600}
-input,button,.refresh{font:inherit;border:1px solid var(--line);border-radius:.7rem;min-height:2.75rem}
-input{min-width:0;max-width:100%;padding:.4rem .65rem}
-input[type=text]{flex:1;min-width:min(100%,12rem);background:var(--paper);color:var(--ink)}
-button,.refresh{padding:.45rem .9rem;cursor:pointer;font-weight:600;white-space:nowrap}
+.add-panel form+form{margin-top:.85rem}
+label{display:block;margin-bottom:.35rem;font-size:.95rem;font-weight:650}
+input,button,.refresh{font:inherit;border:1px solid var(--line);min-height:2.75rem}
+input{min-width:0;max-width:100%;padding:.4rem .65rem;border-radius:.8rem;background:var(--field);color:var(--ink)}
+input[type=text]{flex:1;min-width:8rem}
+button,.refresh{padding:.45rem .9rem;border-radius:99px;cursor:pointer;font-weight:600;white-space:nowrap}
 button{background:var(--accent);color:var(--button);border-color:transparent}
-.refresh{color:var(--ink);text-decoration:none;background:var(--card);display:inline-flex;align-items:center}
-progress{display:block;width:100%;height:.55rem;margin:.75rem 0 .5rem;accent-color:var(--accent)}
+.refresh,.transfer-action{color:var(--ink);text-decoration:none;background:var(--field);display:inline-flex;align-items:center}
+.eyebrow{font:.75rem ui-monospace,monospace;text-transform:uppercase;letter-spacing:.1em;color:var(--quiet)}
+article{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:.75rem;margin-top:.5rem;border:1px solid transparent;--state:var(--quiet)}
+.downloading{--state:var(--accent)}
+.seeding{--state:var(--seed)}
+.transfer-action{justify-content:center;width:2.75rem;padding:0}
+.transfer-action svg{display:block;width:1rem;height:1rem}
+.transfer-action[aria-busy=true]{width:auto;padding:0 .65rem}
+.transfer-meta{font:.75rem/1.5 ui-monospace,monospace;color:var(--quiet);margin:0}
+.transfer-meta strong{color:var(--state)}
+progress{display:block;width:100%;height:.35rem;margin:.35rem 0;appearance:none;border:0;border-radius:99px;background:var(--field);color:var(--state);accent-color:var(--state)}
+progress::-webkit-progress-bar{background:var(--field);border-radius:99px}
+progress::-webkit-progress-value{background:var(--state);border-radius:99px}
+progress::-moz-progress-bar{background:var(--state);border-radius:99px}
 p{margin:.35rem 0}
-footer{margin-top:1.2rem}
+footer{margin-top:auto;padding-top:1.5rem;color:var(--quiet);font-size:.875rem}
 summary{cursor:pointer;font-weight:600}
 details details{margin:.5rem 0}
 pre{white-space:pre-wrap;overflow-wrap:anywhere}
@@ -48,7 +61,7 @@ article:focus-within{border-color:var(--accent)}
   .refresh:hover,input[type=text]:hover{border-color:var(--accent)}
 }
 @media(prefers-reduced-motion:no-preference){
-  :root:not([data-motion="reduced"]) :is(header,section,article:nth-of-type(-n+3),#upload-result:not(:empty)){animation:enter 180ms ease-out both}
+  :root:not([data-motion="reduced"]) :is(header,.add-panel,article:nth-of-type(-n+3),#upload-result:not(:empty)){animation:enter 180ms ease-out both}
   :root:not([data-motion="reduced"]) article:nth-of-type(2){animation-delay:20ms}
   :root:not([data-motion="reduced"]) article:nth-of-type(3){animation-delay:40ms}
   :root:not([data-motion="reduced"]) :is(button,.refresh){transition:filter 120ms,border-color 120ms,transform 120ms}
@@ -65,14 +78,14 @@ article:focus-within{border-color:var(--accent)}
 <body>
 <main>
 <header><h1 aria-label="Fero"><span aria-hidden="true"><!-- FERO_BRAND --></span>Fero</h1><a class="refresh" href="/">Refresh</a></header>
-<section aria-label="Add torrent">
+<section class="add-panel" aria-label="Add torrent">
 <form action="/magnet" method="post">
-<label for="magnet">Magnet link</label>
-<div class="row"><input id="magnet" name="magnet" type="text" required maxlength="4096" autocomplete="off" spellcheck="false"><button data-pending="Adding magnet…">Add Magnet</button></div>
+<label for="magnet">Add a magnet</label>
+<div class="add-row"><input id="magnet" name="magnet" type="text" placeholder="magnet:?xt=urn:btih:…" required maxlength="4096" autocomplete="off" spellcheck="false"><button data-pending="Adding magnet…">Add Magnet</button></div>
 </form>
 <form id="upload">
 <label for="torrent">Torrent file</label>
-<div class="row"><input id="torrent" type="file" accept=".torrent,application/x-bittorrent" required><button>Add File</button></div>
+<div class="add-row"><input id="torrent" type="file" accept=".torrent,application/x-bittorrent" required><button>Add File</button></div>
 <p role="status" id="upload-result"></p>
 </form>
 </section>

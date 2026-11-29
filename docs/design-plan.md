@@ -28,8 +28,6 @@ For any phase that changes the window, also run `fero.exe` with a temporary `FER
 
 ## Part A: new look
 
-Until Phase 5 is done the app will look partly old and partly new.
-
 ### Phase 0: Setup
 
 - [x] Create a branch (`design/freight`). Leave the uncommitted `build.rs` change as it is.
@@ -118,20 +116,24 @@ Boards: Library inspector, Trackers, Peers, both Add Torrent boards, Transfer Op
 
 Boards: five Settings boards, Import review, Narrow Settings.
 
-- [ ] Settings menu, Downloads, Appearance, Network, Automation & startup, Import library, About (`src/desktop/settings.rs`).
-- [ ] Add a switch or segmented control only where a current checkbox or choice row becomes one.
+- [x] Settings menu, Downloads, Appearance, Network, Automation & startup, Import library, About (`src/desktop/settings.rs`).
+- [x] Add a switch or segmented control only where a current checkbox or choice row becomes one.
 
 **Done when:** gate passes; every setting still saves and survives relaunch; narrow Settings works.
 
+**Result (macOS 15.8.3):** formatting, the locked build, 5 desktop tests and 28 engine tests passed (2 ignored). Captured all six Settings sections and the menu at 1060×700 and 480×540 in light and dark. Checked visible Tab focus and opened Downloads with Enter in the narrow menu in both appearances. Verified that theme, accent, row density, reduced motion and both download start preferences survived relaunch. Other settings retain their existing save handlers; automated tests cover bandwidth schedules, saved network preferences, automation and imports. Local captures are in `.native/phase5-qa/freight/shots/`.
+
 ### Phase 6: Phone page, design export and docs
 
-- [ ] Restyle `src/web_page.html` and `page()` in `web.rs`. Keep system fonts; don't loosen the content security policy.
+- [x] Restyle `src/web_page.html` and `page()` in `web.rs`. Keep system fonts; don't loosen the content security policy.
 - [x] Export the boards as static HTML into `design/mockup/` (done early, 2026-11-29; rebuild with `design/mockup/tools/render.py`).
-- [ ] Delete `design/fero-desktop.html` and point any links at `design/mockup/`.
-- [ ] Update `readme.md`, `docs/using-fero.md` (Appearance), `PLAN.md` (Desktop experience) and `docs/development.md`. Mark the old screenshots as outdated.
-- [ ] Link this plan from `PLAN.md`.
+- [x] Delete `design/fero-desktop.html` and point any links at `design/mockup/`.
+- [x] Update `readme.md`, `docs/using-fero.md` (Appearance), `PLAN.md` (Desktop experience) and `docs/development.md`. Mark the old screenshots as outdated.
+- [x] Link this plan from `PLAN.md`.
 
-**Done when:** gate passes; the phone page works in a browser; no doc links to the old mockup. macOS window checks (required by `AGENTS.md`) can't run on this Windows machine and remain open.
+**Done when:** gate passes; the phone page works in a browser; no doc links to the old mockup.
+
+**Result (macOS 15.8.3):** checked the LAN page in Chromium at 320 and 390 CSS pixels. Added a magnet and uploaded a `.torrent`, confirmed both transfers survived restart, and paused and resumed a transfer from the page. Verified that the HTTPS endpoint still requires authentication and serves the original content security policy. No docs link to the retired mockup. The 390 px capture is in `.native/phase5-qa/freight/shots/phone-390-dark.jpg`.
 
 ---
 

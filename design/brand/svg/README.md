@@ -6,7 +6,7 @@
 
 **Relay** uses two opposed arrows to represent downloading and seeding. **Pieces** uses three staggered bars to evoke BitTorrent pieces and carry forward the desktop mockup’s existing mark. All three use rounded tiles and a wordmark outlined from the bundled Instrument Sans Semibold.
 
-The design follows the [project plan](../../../PLAN.md), [README](../../../readme.md), and [desktop mockup](../../fero-desktop.html).
+See the [project plan](../../../PLAN.md), [README](../../../readme.md), and [current design boards](../../mockup/README.md).
 
 The current direction is Pieces. See the [second round of Pieces refinements](pieces-v2/README.md).
 

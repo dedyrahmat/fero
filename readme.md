@@ -6,7 +6,7 @@
 
 ![Fero on macOS showing a live download, status filters, and the transfer inspector in dark mode](docs/screenshots/transfer-library.png)
 
-*Transfer library on macOS · Dark appearance*
+*Outdated screenshot: transfer library on macOS before the Freight redesign.*
 
 ## Features
 
@@ -21,11 +21,11 @@
 
 ## Screenshots
 
-**Add Torrent on macOS · Light appearance** — Review the file list, check the full save path, and choose a destination before adding.
+**Outdated screenshot: Add Torrent on macOS before the Freight redesign.** Review the file list, check the full save path, and choose a destination before adding.
 
 ![Fero’s Add Torrent dialog in light mode showing a selected file, its save path, and the Start paused option](docs/screenshots/add-torrent.png)
 
-The [interactive desktop mockup](design/fero-desktop.html) shows more layouts with simulated transfers.
+The [Freight design boards](design/mockup/README.md) show the current desktop and phone layouts with simulated transfers.
 
 ## Getting started
 
