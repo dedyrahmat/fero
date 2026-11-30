@@ -34,6 +34,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 #[derive(Clone)]
 pub struct WebSettings {
     pub address: SocketAddr,
+    pub enabled: bool,
     pub certificate: PathBuf,
     pub private_key: PathBuf,
 }
@@ -96,23 +97,39 @@ impl WebControl {
             "CREATE TABLE IF NOT EXISTS web_access (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
                 address TEXT NOT NULL, certificate TEXT NOT NULL,
-                private_key TEXT NOT NULL, credentials BLOB NOT NULL
+                private_key TEXT NOT NULL, credentials BLOB NOT NULL,
+                enabled INTEGER NOT NULL DEFAULT 1
             );",
         )?;
+        let has_enabled: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('web_access') WHERE name = 'enabled')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !has_enabled {
+            db.execute(
+                "ALTER TABLE web_access ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1",
+                [],
+            )?;
+        }
         let saved = db
             .query_row(
-                "SELECT address, certificate, private_key, credentials FROM web_access WHERE id = 1",
+                "SELECT address, certificate, private_key, credentials, enabled FROM web_access WHERE id = 1",
                 [],
-                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, [u8; 32]>(3)?)),
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, [u8; 32]>(3)?, row.get::<_, bool>(4)?)),
             )
             .optional()?;
-        if let Some((address, certificate, private_key, credentials)) = saved {
+        if let Some((address, certificate, private_key, credentials, enabled)) = saved {
             let settings = WebSettings {
                 address: address.parse()?,
                 certificate: certificate.into(),
                 private_key: private_key.into(),
+                enabled,
             };
             self.settings = Some(settings.clone());
+            if !enabled {
+                return Ok(());
+            }
             let access = Access {
                 tls: settings.tls()?,
                 credentials,
@@ -123,7 +140,9 @@ impl WebControl {
     }
 
     pub fn retry_pending(&mut self, db: &Connection, commands: &Sender<Command>) -> bool {
-        self.settings.is_some()
+        self.settings
+            .as_ref()
+            .is_some_and(|settings| settings.enabled)
             && self.server.is_none()
             && self.load(db, commands).is_ok()
             && self.server.is_some()
@@ -133,18 +152,44 @@ impl WebControl {
         (self.settings.clone(), self.server.is_some())
     }
 
+    pub fn set_enabled(
+        &mut self,
+        db: &Connection,
+        commands: &Sender<Command>,
+        enabled: bool,
+    ) -> Result<()> {
+        let settings = self.settings.as_mut().context("Save LAN settings first")?;
+        if settings.enabled == enabled {
+            return Ok(());
+        }
+        let server = if enabled {
+            let tls = settings.tls()?;
+            let credentials = db.query_row(
+                "SELECT credentials FROM web_access WHERE id = 1",
+                [],
+                |row| row.get(0),
+            )?;
+            Some(Server::start(
+                settings.address,
+                Access { tls, credentials },
+                commands.clone(),
+            )?)
+        } else {
+            None
+        };
+        db.execute("UPDATE web_access SET enabled = ?1 WHERE id = 1", [enabled])?;
+        self.server = server;
+        settings.enabled = enabled;
+        Ok(())
+    }
+
     pub fn save(
         &mut self,
         db: &Connection,
         commands: &Sender<Command>,
-        settings: Option<WebSettings>,
-    ) -> Result<Option<String>> {
-        let Some(settings) = settings else {
-            db.execute("DELETE FROM web_access WHERE id = 1", [])?;
-            self.server = None;
-            self.settings = None;
-            return Ok(None);
-        };
+        mut settings: WebSettings,
+    ) -> Result<String> {
+        settings.enabled = true;
         let tls = settings.tls()?;
         let secret = rand::generate::<[u8; 24]>(&rand::SystemRandom::new())
             .map_err(|_| anyhow::anyhow!("Could not generate web credentials"))?;
@@ -167,7 +212,7 @@ impl WebControl {
             None
         };
         db.execute(
-            "REPLACE INTO web_access VALUES (1, ?1, ?2, ?3, ?4)",
+            "REPLACE INTO web_access (id, address, certificate, private_key, credentials, enabled) VALUES (1, ?1, ?2, ?3, ?4, 1)",
             params![
                 settings.address.to_string(),
                 settings
@@ -187,7 +232,7 @@ impl WebControl {
             self.server = replacement;
         }
         self.settings = Some(settings);
-        Ok(Some(password))
+        Ok(password)
     }
 }
 
@@ -650,4 +695,43 @@ fn lan_page_renders_library_rates_and_connected_swarm_counts() {
     assert!(html.contains("<span>Seeds 2</span><span>Peers 3 of 9</span>"));
     assert!(html.contains("<span>Seeds 1</span><span>Peers 1 of 4</span>"));
     assert!(html.contains("href=\"/\">Refresh</a>"));
+}
+
+#[cfg(test)]
+#[test]
+fn disabled_lan_access_keeps_legacy_settings_and_credentials_on_disk() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let database = temp.path().join("web.sqlite3");
+    let db = Connection::open(&database)?;
+    let credentials = [7_u8; 32];
+    db.execute_batch(
+        "CREATE TABLE web_access (id INTEGER PRIMARY KEY, address TEXT NOT NULL,
+         certificate TEXT NOT NULL, private_key TEXT NOT NULL, credentials BLOB NOT NULL);",
+    )?;
+    db.execute(
+        "INSERT INTO web_access VALUES (1, '127.0.0.1:8443', 'certificate.pem', 'key.pem', ?1)",
+        [&credentials],
+    )?;
+    let (commands, _) = std::sync::mpsc::channel();
+    let mut web = WebControl::default();
+    // The missing certificate prevents a listener from starting, even though the saved intent is on.
+    assert!(web.load(&db, &commands).is_err());
+    assert!(web.view().0.unwrap().enabled);
+    web.set_enabled(&db, &commands, false)?;
+    drop(db);
+
+    let db = Connection::open(&database)?;
+    let mut web = WebControl::default();
+    web.load(&db, &commands)?;
+    let (settings, running) = web.view();
+    let settings = settings.unwrap();
+    assert!(!running && !settings.enabled);
+    assert_eq!(settings.address.to_string(), "127.0.0.1:8443");
+    assert_eq!(settings.certificate, PathBuf::from("certificate.pem"));
+    assert_eq!(settings.private_key, PathBuf::from("key.pem"));
+    assert!(!web.retry_pending(&db, &commands));
+    let saved: [u8; 32] =
+        db.query_row("SELECT credentials FROM web_access", [], |row| row.get(0))?;
+    assert_eq!(saved, credentials);
+    Ok(())
 }

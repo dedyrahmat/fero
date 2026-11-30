@@ -101,7 +101,7 @@ pub(super) struct Editor {
     pub(super) fields: Vec<(&'static str, Entity<TextField>)>,
     pub(super) saving: bool,
     pub(super) previewing: bool,
-    pub(super) preview: Option<Vec<fero::FeedItem>>,
+    pub(super) preview: Option<Vec<fero::FeedDecision>>,
     pub(super) dns_preset: DnsPreset,
     pub(super) dns_menu: bool,
     category_menu: bool,
@@ -215,12 +215,16 @@ impl Desktop {
         )
     }
 
-    pub(super) fn feed_preview(&mut self, result: Result<Vec<fero::FeedItem>, String>) {
+    pub(super) fn feed_preview(
+        &mut self,
+        id: gpui::EntityId,
+        result: Result<Vec<fero::FeedDecision>, String>,
+    ) {
         if let Some(editor) = self
             .settings_forms
             .iter_mut()
             .flatten()
-            .find(|editor| editor.previewing)
+            .find(|editor| editor.previewing && editor.fields[0].1.entity_id() == id)
         {
             editor.previewing = false;
             match result {
@@ -241,7 +245,10 @@ impl Desktop {
         };
         match editor.subscription(cx) {
             Ok(feed) => {
-                editor.previewing = self.commands.send(Command::PreviewFeed(feed)).is_ok();
+                editor.previewing = self
+                    .commands
+                    .send(Command::PreviewFeed(editor.fields[0].1.entity_id(), feed))
+                    .is_ok();
                 editor.error =
                     (!editor.previewing).then(|| "Transfer engine is unavailable".into());
             }
@@ -478,6 +485,7 @@ impl Editor {
                         "Enter absolute paths to the TLS files"
                     );
                     ManagementEdit::Web(crate::web::WebSettings {
+                        enabled: true,
                         address,
                         certificate,
                         private_key,

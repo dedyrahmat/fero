@@ -1,4 +1,4 @@
-use crate::{Bandwidth, Library, PreparedSource, Source, ffi};
+use crate::{AutomatedSource, Bandwidth, Library, PreparedSource, Source, ffi};
 use anyhow::{Context, Result, ensure};
 use chrono::{Local, NaiveTime, Timelike};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -19,6 +19,13 @@ pub struct FeedItem {
     key: String,
 }
 
+#[derive(Debug)]
+pub struct FeedDecision {
+    pub title: String,
+    pub reason: String,
+    pub matches: bool,
+}
+
 impl Subscription {
     pub fn validate(mut self) -> Result<Self> {
         self.url = feed_url(&self.url)?.to_string();
@@ -26,6 +33,33 @@ impl Subscription {
     }
 
     pub fn matches(&self, bytes: &[u8]) -> Result<Vec<FeedItem>> {
+        self.read_items(bytes, |_, item, _, _| item)
+    }
+
+    pub fn preview(&self, bytes: &[u8]) -> Result<Vec<FeedDecision>> {
+        self.read_items(bytes, |title, item, included, excluded| {
+            let reason = if let Some(term) = excluded {
+                format!("Excluded · {term}")
+            } else if !included {
+                "No include match".into()
+            } else if item.is_none() {
+                "No torrent or magnet link".into()
+            } else {
+                "Matches the filters".into()
+            };
+            Some(FeedDecision {
+                title: title.to_owned(),
+                reason,
+                matches: item.is_some(),
+            })
+        })
+    }
+
+    fn read_items<T>(
+        &self,
+        bytes: &[u8],
+        mut collect: impl FnMut(&str, Option<FeedItem>, bool, Option<&str>) -> Option<T>,
+    ) -> Result<Vec<T>> {
         let url = feed_url(&self.url)?;
         let xml = std::str::from_utf8(bytes).context("Feed must use UTF-8")?;
         let doc = roxmltree::Document::parse_with_options(
@@ -77,28 +111,36 @@ impl Subscription {
                     || url.path().to_ascii_lowercase().ends_with(".torrent");
                 (torrent && feed_url(url.as_str()).is_ok()).then(|| url.to_string())
             };
-            let Some(link) = children()
+            let link = children()
                 .filter(|node| matches!(node.tag_name().name(), "enclosure" | "link" | "magnetURI"))
-                .find_map(candidate)
-            else {
-                continue;
+                .find_map(candidate);
+            let title = if title.is_empty() {
+                link.as_deref().unwrap_or("Untitled item")
+            } else {
+                title
             };
-            let title = if title.is_empty() { &link } else { title };
             let searchable = title.to_lowercase();
-            if (include.is_empty() || include.iter().any(|word| searchable.contains(word)))
-                && !exclude.iter().any(|word| searchable.contains(word))
-            {
-                let id = text(&["guid", "id"]);
-                items.push(FeedItem {
-                    title: title.to_owned(),
-                    key: if id.is_empty() {
-                        link.clone()
-                    } else {
-                        id.to_owned()
-                    },
-                    link,
+            let included =
+                include.is_empty() || include.iter().any(|word| searchable.contains(word));
+            let excluded = exclude
+                .iter()
+                .find(|word| searchable.contains(word.as_str()));
+            let item = link
+                .as_ref()
+                .filter(|_| included && excluded.is_none())
+                .map(|link| {
+                    let id = text(&["guid", "id"]);
+                    FeedItem {
+                        title: title.to_owned(),
+                        key: if id.is_empty() {
+                            link.clone()
+                        } else {
+                            id.to_owned()
+                        },
+                        link: link.clone(),
+                    }
                 });
-            }
+            items.extend(collect(title, item, included, excluded.map(String::as_str)));
         }
         Ok(items)
     }
@@ -272,8 +314,7 @@ impl Library {
             destination,
             paused,
             &[],
-            Some(hashes),
-            Some((feed, &item.key)),
+            Some((hashes, AutomatedSource::Feed(feed, &item.key))),
             false,
         )
     }

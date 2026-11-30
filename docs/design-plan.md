@@ -168,14 +168,16 @@ Each box can be its own pull request. Add a Rust test for each new rule or data 
 
 ### Phase 8: Background worker and storage
 
-- [ ] **Bug, do first:** import preview misses duplicates added by hand or from a phone, and an imported torrent you removed stays "already present" (`lib.rs:246-499`, `:683-736`).
-- [ ] Piece map in more transfer states; time spent fetching a magnet's file list.
-- [ ] Watched folders: imported count, last import, unavailable status.
-- [ ] RSS preview with a reason per item, as a separate function so import matching doesn't change.
-- [ ] LAN access off without deleting settings and password.
-- [ ] Re-check an import destination as soon as it changes.
-- [ ] Basic "why it's stalled" text from state, peers and tracker errors.
-- [ ] Restart Fero button. Save state and release `instance.lock` before the new copy starts (`main.rs:681-690`), or the new copy just exits.
+- [x] Detect qBittorrent duplicates against active transfers, including desktop and phone additions. Removing a transfer makes it eligible for import again.
+- [x] Show the piece map whenever metadata is available and show elapsed time when fetching a magnet's file list.
+- [x] Show each watched folder's imported count, last import time, and unavailable status.
+- [x] Report why each item matches or is skipped in RSS preview. Use the same filters for automatic import.
+- [x] Turn off LAN access while retaining the address, TLS paths, and password.
+- [x] Recheck edited import destinations on the worker and update each row's status.
+- [x] Explain stalled transfers using transfer state, peers, and tracker errors.
+- [x] Offer Restart Fero after network settings change. Checkpoint the library and release `instance.lock` before launching the replacement.
+
+**Verification on macOS 15.8.3 (Intel):** The locked build and tests passed with 29 engine and 16 desktop tests. Two opt-in tests remain ignored by default. The desktop fixture changed an import row from missing files to unavailable and then ready as the path was edited. The imported transfer remained paused at 100% and showed a complete piece map across a settings restart. The new process listened on the saved port. Checked the no-peer explanation, magnet timer, watched-folder history and unavailable status, and per-item RSS results on the native desktop. Checked light and dark at 1060 pixels wide, and tab focus and RSS results at 480 × 542 in light. The HTTPS loopback listener closed when disabled and accepted the original password when enabled again. Requests without credentials returned 401.
 
 ### Phase 9: Torrent engine (C++, bridge, worker, interface)
 

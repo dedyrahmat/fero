@@ -11,7 +11,7 @@ mod web;
 use anyhow::{Context as _, Result};
 use desktop::Desktop;
 use fero::{
-    BandwidthSchedule, FeedItem, Library, LibraryLimits, Management, NetworkSettings, Peer,
+    BandwidthSchedule, FeedDecision, Library, LibraryLimits, Management, NetworkSettings, Peer,
     PieceMap, PreparedSource, Source, Subscription, TorrentFile, Tracker, Transfer,
     TransferOptions, is_torrent,
 };
@@ -37,6 +37,7 @@ actions!(
     fero,
     [
         Quit,
+        RestartFero,
         ShowFero,
         CloseFero,
         About,
@@ -54,6 +55,7 @@ actions!(
 
 enum Command {
     PreviewMigration(PathBuf),
+    CheckMigrationDestination(u64, usize, PathBuf),
     ImportMigration(Vec<(usize, PathBuf)>),
     Prepare(u64, Source),
     CancelPreview,
@@ -79,14 +81,15 @@ enum Command {
     SavePreferences(Preferences),
     SaveDefaultFolder(Option<PathBuf>),
     SaveWatchFolders(Vec<PathBuf>),
-    PreviewFeed(Subscription),
+    PreviewFeed(gpui::EntityId, Subscription),
     RemoveFeed(String),
     ClearSchedule,
     LoadUi,
     SetStartAtLogin(bool),
-    DisableWeb,
+    SetWebEnabled(bool),
     WebAction(web::WebAction, web::Reply),
     Quit(Sender<()>),
+    Restart(Sender<Result<()>>),
 }
 
 enum ManagementEdit {
@@ -101,24 +104,25 @@ enum ManagementEdit {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LiveInspector {
-    Pieces(i64),
+    Overview(i64),
     Peers(i64),
     Trackers(i64),
 }
 
 enum LiveDetails {
-    Pieces(i64, PieceMap),
+    Overview(i64, Option<PieceMap>, Option<&'static str>),
     Peers(i64, Result<Vec<Peer>, String>),
     Trackers(i64, Result<Vec<Tracker>, String>),
 }
 
 enum Event {
     MigrationPreview(Result<fero::MigrationPreview, String>),
+    MigrationDestinationChecked(u64, usize, PathBuf, fero::ImportDestination),
     MigrationInvalidDestinations(Vec<usize>),
     MigrationImported(Result<usize, String>),
     Transfers(Vec<Transfer>, Option<LiveDetails>, Arc<Management>),
     ManagementSaved(Result<(), String>),
-    FeedPreview(Result<Vec<FeedItem>, String>),
+    FeedPreview(gpui::EntityId, Result<Vec<FeedDecision>, String>),
     StartAtLogin(bool),
     WebState(Option<web::WebSettings>, bool),
     WebPassword(Option<String>),
@@ -219,6 +223,16 @@ fn worker(
                 ));
                 Ok(())
             }
+            Ok(Command::CheckMigrationDestination(revision, index, path)) => migration
+                .as_ref()
+                .and_then(|preview| preview.items.get(index))
+                .map_or(Ok(()), |item| {
+                    item.check_destination(&path).map(|status| {
+                        let _ = events.send(Event::MigrationDestinationChecked(
+                            revision, index, path, status,
+                        ));
+                    })
+                }),
             Ok(Command::ImportMigration(selected)) => {
                 let unavailable: Vec<_> = selected
                     .iter()
@@ -311,10 +325,10 @@ fn worker(
                     ManagementEdit::Web(settings) => settings_db
                         .as_ref()
                         .context("Settings storage is unavailable")
-                        .and_then(|db| web.save(db, &sender, Some(settings)))
+                        .and_then(|db| web.save(db, &sender, settings))
                         .map(|password| {
                             publish_web(&web);
-                            let _ = events.send(Event::WebPassword(password));
+                            let _ = events.send(Event::WebPassword(Some(password)));
                         }),
                     ManagementEdit::Schedule(schedule) => {
                         library.set_bandwidth_schedule(Some(schedule))
@@ -373,8 +387,8 @@ fn worker(
                     .set_watch_folders(folders)
                     .context("Save watch folders")
             }
-            Ok(Command::PreviewFeed(feed)) => {
-                rss.preview(feed);
+            Ok(Command::PreviewFeed(editor, feed)) => {
+                rss.preview(editor, feed);
                 Ok(())
             }
             Ok(Command::RemoveFeed(url)) => library.remove_subscription(&url),
@@ -395,14 +409,11 @@ fn worker(
                     let _ = events.send(Event::StartAtLogin(enabled));
                 })
                 .context("Change start at login"),
-            Ok(Command::DisableWeb) => settings_db
+            Ok(Command::SetWebEnabled(enabled)) => settings_db
                 .as_ref()
                 .context("Settings storage is unavailable")
-                .and_then(|db| web.save(db, &sender, None))
-                .map(|_| {
-                    publish_web(&web);
-                    let _ = events.send(Event::WebPassword(None));
-                }),
+                .and_then(|db| web.set_enabled(db, &sender, enabled))
+                .map(|()| publish_web(&web)),
             Ok(Command::WebAction(action, reply)) => {
                 if !reply.is_closed() {
                     let result = web_action(&mut library, &preferences, action);
@@ -414,6 +425,18 @@ fn worker(
                 }
                 Ok(())
             }
+            Ok(Command::Restart(done)) => match library.checkpoint() {
+                Ok(()) => {
+                    drop(web);
+                    drop(library);
+                    let _ = done.send(Ok(()));
+                    return Ok(());
+                }
+                Err(error) => {
+                    let _ = done.send(Err(error.context("Save transfer progress")));
+                    Ok(())
+                }
+            },
             Ok(Command::Quit(done)) => {
                 drop(web);
                 let result = library.checkpoint();
@@ -483,15 +506,17 @@ fn worker(
         rss.tick(&mut library, &preferences, events);
         let transfers = library.snapshot()?;
         let details = match inspect_live {
-            Some(LiveInspector::Pieces(id))
-                if transfers
-                    .iter()
-                    .any(|row| row.id == id && row.remaining > 0) =>
-            {
-                library
-                    .pieces(id)
-                    .ok()
-                    .map(|map| LiveDetails::Pieces(id, map))
+            Some(LiveInspector::Overview(id)) => {
+                transfers.iter().find(|row| row.id == id).map(|row| {
+                    let pieces = row.has_metadata.then(|| library.pieces(id).ok()).flatten();
+                    let stalled = if waiting_for_data(row) {
+                        let trackers = library.trackers(id).unwrap_or_default();
+                        stall_reason(row, &trackers)
+                    } else {
+                        None
+                    };
+                    LiveDetails::Overview(id, pieces, stalled)
+                })
             }
             Some(LiveInspector::Peers(id)) if transfers.iter().any(|row| row.id == id) => {
                 let peers = library.peers(id).map(|mut peers| {
@@ -518,6 +543,36 @@ fn worker(
             return library.checkpoint();
         }
     }
+}
+
+fn waiting_for_data(row: &Transfer) -> bool {
+    matches!(
+        row.state.as_str(),
+        "Waiting for peers" | "Fetching metadata" | "Downloading"
+    ) && !row.paused
+        && !row.finished
+        && row.download_rate <= 0
+}
+
+fn stall_reason(row: &Transfer, trackers: &[Tracker]) -> Option<&'static str> {
+    if !waiting_for_data(row) {
+        return None;
+    }
+    Some(if row.peers > 0 {
+        if row.has_metadata {
+            "Connected peers are not sending pieces yet."
+        } else {
+            "Waiting for connected peers to send the file list."
+        }
+    } else if !trackers.is_empty() && trackers.iter().all(|tracker| !tracker.error.is_empty()) {
+        "Tracker announces failed. See the Trackers tab for details."
+    } else if trackers.iter().any(|tracker| !tracker.error.is_empty()) {
+        "No peers are connected and some trackers reported errors."
+    } else if row.known_peers > 0 {
+        "Peers are known, but none are connected yet."
+    } else {
+        "No peers found yet."
+    })
 }
 
 fn web_action(
@@ -715,6 +770,32 @@ fn run() -> Result<()> {
         })
         .detach();
         cx.on_action(|_: &Quit, cx| cx.quit());
+        cx.on_action(move |_: &RestartFero, cx| {
+            let result = (|| -> Result<()> {
+                let executable = std::env::current_exe().context("Find the Fero executable")?;
+                let (done, saved) = mpsc::channel();
+                cx.global::<Ui>()
+                    .commands
+                    .send(Command::Restart(done))
+                    .context("The transfer worker is unavailable")?;
+                saved.recv().context("Wait for the transfer worker")??;
+                lock.unlock().context("Release the library lock")?;
+                std::process::Command::new(executable)
+                    .spawn()
+                    .context("Launch Fero")?;
+                Ok(())
+            })();
+            if let Err(error) = result {
+                let message = format!("Restart Fero: {error:#}");
+                eprintln!("{message}");
+                if let Some(window) = show_desktop(cx) {
+                    let _ = window.update(cx, |view, _, cx| view.report_error(message, cx));
+                }
+            } else {
+                cx.quit();
+            }
+        });
+
         cx.on_action(|_: &ShowFero, cx| show_window(cx));
         cx.on_action(|_: &About, cx| {
             if let Some(window) = show_desktop(cx) {

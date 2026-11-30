@@ -9,7 +9,7 @@ use std::{
 
 enum Job {
     Feed(Subscription),
-    Preview(Subscription),
+    Preview(gpui::EntityId, Subscription),
     Torrent(Subscription, FeedItem),
 }
 
@@ -30,11 +30,11 @@ impl RssWorker {
 
     pub fn rescan(&mut self) {
         self.next_scan = Instant::now();
-        self.jobs.retain(|job| matches!(job, Job::Preview(_)));
+        self.jobs.retain(|job| matches!(job, Job::Preview(..)));
     }
 
-    pub fn preview(&mut self, feed: Subscription) {
-        self.jobs.push_front(Job::Preview(feed));
+    pub fn preview(&mut self, editor: gpui::EntityId, feed: Subscription) {
+        self.jobs.push_front(Job::Preview(editor, feed));
     }
 
     pub fn tick(&mut self, library: &mut Library, prefs: &Preferences, events: &Sender<Event>) {
@@ -62,7 +62,7 @@ impl RssWorker {
         };
         let url = match &job {
             Job::Feed(feed) if management.subscriptions.contains(feed) => &feed.url,
-            Job::Preview(feed) => &feed.url,
+            Job::Preview(_, feed) => &feed.url,
             Job::Torrent(feed, item) if management.subscriptions.contains(feed) => {
                 match library.feed_item_processed(&feed.url, item) {
                     Ok(true) => return,
@@ -103,9 +103,10 @@ impl RssWorker {
         let bytes = result.and_then(|bytes| bytes.context("Missing HTTP response"));
         let management = library.management();
         match job {
-            Job::Preview(feed) => {
-                let preview = bytes.and_then(|bytes| feed.matches(&bytes));
+            Job::Preview(editor, feed) => {
+                let preview = bytes.and_then(|bytes| feed.preview(&bytes));
                 let _ = events.send(Event::FeedPreview(
+                    editor,
                     preview.map_err(|error| format!("{error:#}")),
                 ));
             }

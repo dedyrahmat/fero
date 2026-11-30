@@ -17,7 +17,7 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-pub use automation::{BandwidthSchedule, FeedItem, Subscription};
+pub use automation::{BandwidthSchedule, FeedDecision, FeedItem, Subscription};
 pub use bridge::ffi::{Peer, PieceMap, TorrentFile, Tracker, Transfer};
 pub use management::{Bandwidth, LibraryLimits, Management, NetworkSettings, TransferOptions};
 
@@ -50,6 +50,29 @@ pub struct MigrationItem {
     pub missing: bool,
     pub resume: Vec<u8>,
     pub bytes: Vec<u8>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImportDestination {
+    Unavailable,
+    MissingFiles,
+    Ready,
+}
+
+impl MigrationItem {
+    pub fn check_destination(&self, path: &Path) -> Result<ImportDestination> {
+        if !path.is_absolute() || download_folder(path).is_err() {
+            return Ok(ImportDestination::Unavailable);
+        }
+        let files = ffi::inspect_torrent(&self.bytes)?;
+        Ok(
+            if files.iter().any(|file| !path.join(&file.path).exists()) {
+                ImportDestination::MissingFiles
+            } else {
+                ImportDestination::Ready
+            },
+        )
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -212,6 +235,11 @@ impl FeedRequest {
     }
 }
 
+enum AutomatedSource<'a> {
+    Feed(&'a str, &'a str),
+    Watch(&'a Path),
+}
+
 pub struct Library {
     db: Connection,
     engine: cxx::UniquePtr<ffi::Engine>,
@@ -244,6 +272,13 @@ fn proxy_problem(proxy: SocketAddr) -> Option<String> {
 
 impl Library {
     pub fn preview_qbittorrent(&self, profile: &Path) -> Result<MigrationPreview> {
+        let active_hashes: HashSet<_> = self
+            .engine
+            .library_hashes()?
+            .into_iter()
+            .flat_map(|hashes| [hashes.v1, hashes.v2])
+            .filter(|hash| !hash.is_empty())
+            .collect();
         let profile = profile.canonicalize()?;
         ensure!(profile.is_dir(), "Choose a qBittorrent profile folder");
         let backup_dir = if profile.join("BT_backup").is_dir() {
@@ -261,6 +296,9 @@ impl Library {
                 let path = entry?.path();
                 let is_resume = path.extension().is_some_and(|ext| ext == "fastresume");
                 if !is_torrent(&path) && !is_resume {
+                    continue;
+                }
+                if is_resume && path.with_extension("torrent").is_file() {
                     continue;
                 }
                 let resume = if is_resume {
@@ -282,17 +320,8 @@ impl Library {
                     "Invalid torrent metadata: {}",
                     path.display()
                 );
-                let mut duplicate = false;
-                for hash in [&hashes.v1, &hashes.v2]
-                    .into_iter()
-                    .filter(|hash| !hash.is_empty())
-                {
-                    duplicate |= self.db.query_row(
-                        "SELECT EXISTS(SELECT 1 FROM processed_torrents WHERE hash=?1)",
-                        [hash],
-                        |row| row.get::<_, bool>(0),
-                    )?;
-                }
+                let duplicate =
+                    active_hashes.contains(&hashes.v1) || active_hashes.contains(&hashes.v2);
                 let destination = root.clone();
                 let resume = if resume_matches(&resume, &hashes) {
                     resume
@@ -379,32 +408,35 @@ impl Library {
             } else {
                 bytes
             };
-            ensure!(
-                bytes.is_empty()
-                    || matches!(&id, rusqlite::types::Value::Blob(raw) if *raw == ffi::torrent_hashes(&bytes, false)?.v1 || *raw == ffi::torrent_hashes(&bytes, false)?.v2)
-                    || matches!(&id, rusqlite::types::Value::Text(text) if *text == hex_hash(&ffi::torrent_hashes(&bytes, false)?.v1) || *text == hex_hash(&ffi::torrent_hashes(&bytes, false)?.v2)),
-                "Backup torrent hash does not match database record: {}",
-                torrent.display()
-            );
-            let duplicate = if bytes.is_empty() {
-                false
+            let (duplicate, resume_valid) = if bytes.is_empty() {
+                let id_matches = match &id {
+                    rusqlite::types::Value::Blob(raw) => active_hashes.contains(raw),
+                    rusqlite::types::Value::Text(text) => active_hashes
+                        .iter()
+                        .any(|raw| text.eq_ignore_ascii_case(&hex_hash(raw))),
+                    _ => false,
+                };
+                (id_matches, false)
             } else {
                 let hashes = ffi::torrent_hashes(&bytes, false)?;
-                let mut exists = false;
-                for hash in [hashes.v1, hashes.v2]
-                    .into_iter()
-                    .filter(|hash| !hash.is_empty())
-                {
-                    exists |= self.db.query_row(
-                        "SELECT EXISTS(SELECT 1 FROM processed_torrents WHERE hash=?1)",
-                        [hash],
-                        |row| row.get::<_, bool>(0),
-                    )?;
-                }
-                exists
+                ensure!(
+                    [&hashes.v1, &hashes.v2]
+                        .into_iter()
+                        .any(|hash| !hash.is_empty()
+                            && match &id {
+                                rusqlite::types::Value::Blob(raw) => raw == hash,
+                                rusqlite::types::Value::Text(text) =>
+                                    text.eq_ignore_ascii_case(&hex_hash(hash)),
+                                _ => false,
+                            }),
+                    "Backup torrent hash does not match database record: {}",
+                    torrent.display()
+                );
+                (
+                    active_hashes.contains(&hashes.v1) || active_hashes.contains(&hashes.v2),
+                    !resume.is_empty() && resume_matches(&resume, &hashes),
+                )
             };
-            let resume_valid =
-                !resume.is_empty() && resume_matches(&resume, &ffi::torrent_hashes(&bytes, false)?);
             let missing = !destination.is_dir()
                 || (!bytes.is_empty()
                     && PreparedSource::from_torrent_bytes(bytes.clone())?
@@ -433,41 +465,42 @@ impl Library {
     ) -> Result<usize> {
         let mut imported = 0;
         let mut selected_hashes = HashSet::new();
+        let mut checked = HashMap::new();
         for (index, destination) in selected {
             let item = preview
                 .items
                 .get(*index)
                 .context("Invalid migration selection")?;
-            ensure!(!item.duplicate, "Selected transfer is already present");
-            let hashes = ffi::torrent_hashes(&item.bytes, false)?;
-            ensure!(
-                [hashes.v1.clone(), hashes.v2.clone()]
-                    .into_iter()
-                    .filter(|hash| !hash.is_empty())
-                    .all(|hash| selected_hashes.insert(hash)),
-                "The selected list contains duplicate torrents"
-            );
             ensure!(
                 !item.bytes.is_empty(),
                 "Missing torrent metadata for {}",
                 item.torrent.display()
             );
             download_folder(destination)?;
-            let freshly_checked = self.preview_qbittorrent(&item.source)?;
-            let current = freshly_checked
+            if !checked.contains_key(&item.source) {
+                checked.insert(&item.source, self.preview_qbittorrent(&item.source)?);
+            }
+            let current = checked[&item.source]
                 .items
                 .iter()
                 .find(|candidate| candidate.torrent == item.torrent)
                 .context("Torrent was removed from the source profile after preview")?;
+            ensure!(!current.duplicate, "Selected transfer is already present");
             ensure!(
-                !current.duplicate && current.bytes == item.bytes && current.resume == item.resume,
+                current.bytes == item.bytes && current.resume == item.resume,
                 "The source torrent changed since preview; preview the profile again"
             );
+            let hashes = ffi::torrent_hashes(&item.bytes, false)?;
             ensure!(
-                !item.bytes.is_empty(),
-                "Missing .torrent file: {}",
-                item.torrent.display()
+                [hashes.v1, hashes.v2]
+                    .into_iter()
+                    .filter(|hash| !hash.is_empty())
+                    .all(|hash| selected_hashes.insert(hash)),
+                "The selected list contains duplicate torrents"
             );
+        }
+        for (index, destination) in selected {
+            let item = &preview.items[*index];
             let source = PreparedSource {
                 bytes: item.bytes.clone(),
                 magnet: false,
@@ -479,7 +512,6 @@ impl Library {
                 destination,
                 true,
                 &[],
-                Some(hashes),
                 None,
                 !item.resume.is_empty(),
             )? {
@@ -613,16 +645,8 @@ impl Library {
         paused: bool,
         skipped_files: &[u32],
     ) -> Result<i64> {
-        self.add_transfer(
-            source,
-            destination,
-            paused,
-            skipped_files,
-            None,
-            None,
-            false,
-        )?
-        .context("Transfer already exists")
+        self.add_transfer(source, destination, paused, skipped_files, None, false)?
+            .context("Transfer already exists")
     }
 
     fn add_transfer(
@@ -631,8 +655,7 @@ impl Library {
         destination: &Path,
         paused: bool,
         skipped_files: &[u32],
-        hashes: Option<ffi::TorrentHashes>,
-        feed_item: Option<(&str, &str)>,
+        automation: Option<(ffi::TorrentHashes, AutomatedSource<'_>)>,
         require_resume: bool,
     ) -> Result<Option<i64>> {
         let destination = download_folder(destination)?;
@@ -645,70 +668,58 @@ impl Library {
             "Select at least one file"
         );
         let transaction = self.db.transaction()?;
-        if let Some((feed, item)) = feed_item
-            && transaction.execute(
+        if let Some((hashes, AutomatedSource::Feed(feed, item))) = &automation {
+            if transaction.execute(
                 "INSERT OR IGNORE INTO processed_feed_items VALUES (?1, ?2)",
                 params![feed, item],
             )? == 0
-        {
-            return Ok(None);
-        }
-        let automated = hashes.is_some();
-        let mark_watched_hash = hashes.is_some();
-        let feed_duplicate = if let Some((_, _)) = feed_item {
-            let mut found = false;
-            if let Some(hashes) = &hashes {
+            {
+                return Ok(None);
+            }
+            let feed_duplicate = {
                 let mut statement = transaction.prepare("SELECT source, magnet FROM transfers")?;
                 let mut rows = statement.query([])?;
+                let mut found = false;
                 while let Some(row) = rows.next()? {
                     let source: Vec<u8> = row.get(0)?;
                     let magnet: bool = row.get(1)?;
                     let existing = ffi::torrent_hashes(&source, magnet)?;
-                    found |= (!hashes.v1.is_empty() && hashes.v1 == existing.v1)
-                        || (!hashes.v2.is_empty() && hashes.v2 == existing.v2);
-                    if found {
+                    if (!hashes.v1.is_empty() && hashes.v1 == existing.v1)
+                        || (!hashes.v2.is_empty() && hashes.v2 == existing.v2)
+                    {
+                        found = true;
                         break;
                     }
                 }
-            }
-            found
-        } else {
-            false
-        };
-        if feed_duplicate {
-            transaction.commit()?;
-            return Ok(None);
-        }
-        let mut hashes_to_record = Vec::new();
-        if let Some(hashes) = hashes {
-            let automated_duplicate = if automated {
-                let mut found = false;
-                for hash in [&hashes.v1, &hashes.v2]
-                    .into_iter()
-                    .filter(|hash| !hash.is_empty())
-                {
-                    found |= transaction.query_row(
-                        "SELECT EXISTS(SELECT 1 FROM processed_torrents WHERE hash=?1)",
-                        [hash],
-                        |row| row.get::<_, bool>(0),
-                    )?;
-                }
                 found
-            } else {
-                false
             };
-            if automated_duplicate {
+            if feed_duplicate {
                 transaction.commit()?;
                 return Ok(None);
             }
-            hashes_to_record = if mark_watched_hash {
-                [hashes.v1, hashes.v2]
-                    .into_iter()
-                    .filter(|hash| !hash.is_empty())
-                    .collect()
-            } else {
-                Vec::new()
-            };
+        }
+        let automated = automation.is_some();
+        let mut hashes_to_record = Vec::new();
+        let mut watch_import = None;
+        if let Some((hashes, source)) = automation {
+            for hash in [hashes.v1, hashes.v2]
+                .into_iter()
+                .filter(|hash| !hash.is_empty())
+            {
+                let processed = transaction.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM processed_torrents WHERE hash=?1)",
+                    [&hash],
+                    |row| row.get::<_, bool>(0),
+                )?;
+                if processed {
+                    transaction.commit()?;
+                    return Ok(None);
+                }
+                hashes_to_record.push(hash);
+            }
+            if let AutomatedSource::Watch(folder) = source {
+                watch_import = Some((folder, chrono::Utc::now().timestamp()));
+            }
         }
         transaction.execute(
             "INSERT INTO transfers (source, magnet, destination, paused) VALUES (?1, ?2, ?3, ?4)",
@@ -736,6 +747,13 @@ impl Library {
             return Ok(None);
         }
         let save = (|| -> Result<()> {
+            if let Some((folder, time)) = watch_import {
+                transaction.execute(
+                    "INSERT INTO watch_history (path, imported, last_import) VALUES (?1, 1, ?2)
+                     ON CONFLICT(path) DO UPDATE SET imported = imported + 1, last_import = excluded.last_import",
+                    params![folder.to_str().context("Watch folder must be valid UTF-8")?, time],
+                )?;
+            }
             for hash in hashes_to_record {
                 transaction.execute(
                     "INSERT OR IGNORE INTO processed_torrents (hash) VALUES (?1)",
@@ -761,7 +779,19 @@ impl Library {
             engine.as_mut().remove(id, false)?;
             return Err(error);
         }
-        Arc::make_mut(&mut self.management).queue.push(id);
+        let management = Arc::make_mut(&mut self.management);
+        management.queue.push(id);
+        if let Some((folder, last_import)) = watch_import {
+            let history = management
+                .watch_history
+                .entry(folder.to_path_buf())
+                .or_insert(management::WatchHistory {
+                    imported: 0,
+                    last_import,
+                });
+            history.imported += 1;
+            history.last_import = last_import;
+        }
         if paused {
             self.paused.insert(id);
         } else if !automated {
@@ -789,6 +819,7 @@ impl Library {
         let management = Arc::make_mut(&mut self.management);
         management.watch_folders = folders;
         management.watch_problem = None;
+        management.watch_errors.clear();
         Ok(())
     }
 
@@ -796,11 +827,13 @@ impl Library {
         let folders = self.management.watch_folders.clone();
         let mut problem = None;
         let previous = std::mem::take(&mut self.watched_files);
+        let mut errors = HashMap::new();
         for folder in folders {
             let result = (|| -> Result<()> {
+                let entries = fs::read_dir(&folder).context("Watch folder unavailable")?;
                 let destination = destination.context("Choose a default save folder")?;
                 download_folder(destination)?;
-                for entry in fs::read_dir(&folder)? {
+                for entry in entries {
                     let result = (|| -> Result<()> {
                         let entry = entry?;
                         let path = entry.path();
@@ -810,7 +843,7 @@ impl Library {
                         let metadata = entry.metadata()?;
                         let stamp = (metadata.modified()?, metadata.len());
                         if previous.get(&path) != Some(&stamp) {
-                            self.import_watched_torrent(&path, destination, paused)
+                            self.import_watched_torrent(&path, &folder, destination, paused)
                                 .with_context(|| format!("Import {}", path.display()))?;
                         }
                         self.watched_files.insert(path, stamp);
@@ -824,6 +857,7 @@ impl Library {
             })();
             if let Err(error) = result {
                 problem.get_or_insert_with(|| format!("Watch {}: {error:#}", folder.display()));
+                errors.insert(folder, format!("{error:#}"));
             }
         }
         let hashes = self
@@ -857,14 +891,17 @@ impl Library {
                 }
             }
         }
-        if problem != self.management.watch_problem {
-            Arc::make_mut(&mut self.management).watch_problem = problem;
+        if problem != self.management.watch_problem || errors != self.management.watch_errors {
+            let management = Arc::make_mut(&mut self.management);
+            management.watch_problem = problem;
+            management.watch_errors = errors;
         }
     }
 
     fn import_watched_torrent(
         &mut self,
         path: &Path,
+        folder: &Path,
         destination: &Path,
         paused: bool,
     ) -> Result<()> {
@@ -892,7 +929,14 @@ impl Library {
         // Watched-folder processing is idempotent via the processed hash table.
         // Removing the transfer deliberately leaves that table entry, so a copied
         // torrent cannot be re-added by a future scan.
-        self.add_transfer(&source, destination, paused, &[], Some(hashes), None, false)?;
+        self.add_transfer(
+            &source,
+            destination,
+            paused,
+            &[],
+            Some((hashes, AutomatedSource::Watch(folder))),
+            false,
+        )?;
         Ok(())
     }
 

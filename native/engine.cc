@@ -205,16 +205,27 @@ rust::Vec<TorrentFile> inspect_torrent(rust::Slice<const uint8_t> source) {
     return list_files(*lt::load_torrent_buffer(bytes(source)).ti);
 }
 
-TorrentHashes torrent_hashes(rust::Slice<const uint8_t> source, bool magnet) {
-    auto const hashes = magnet
-        ? lt::parse_magnet_uri(lt::string_view(reinterpret_cast<char const*>(source.data()), source.size())).info_hashes
-        : lt::load_torrent_buffer(bytes(source)).info_hashes;
+static TorrentHashes export_hashes(lt::info_hash_t const& hashes) {
     TorrentHashes result;
     if (hashes.has_v1()) {
         for (auto byte : hashes.v1) result.v1.push_back(byte);
     }
     if (hashes.has_v2()) {
         for (auto byte : hashes.v2) result.v2.push_back(byte);
+    }
+    return result;
+}
+TorrentHashes torrent_hashes(rust::Slice<const uint8_t> source, bool magnet) {
+    auto const hashes = magnet
+        ? lt::parse_magnet_uri(lt::string_view(reinterpret_cast<char const*>(source.data()), source.size())).info_hashes
+        : lt::load_torrent_buffer(bytes(source)).info_hashes;
+    return export_hashes(hashes);
+}
+
+rust::Vec<TorrentHashes> Engine::library_hashes() const {
+    rust::Vec<TorrentHashes> result;
+    for (auto const& [id, handle] : torrents_) {
+        if (id != 0) result.push_back(export_hashes(handle.info_hashes()));
     }
     return result;
 }

@@ -120,6 +120,7 @@ pub(crate) mod ffi {
             skipped_files: &[u32],
             options: AddOptions,
         ) -> Result<bool>;
+        fn library_hashes(self: &Engine) -> Result<Vec<TorrentHashes>>;
         fn fetch_metadata(self: Pin<&mut Engine>, magnet: &str, destination: &str) -> Result<()>;
         fn metadata(self: &Engine) -> Result<Vec<TorrentFile>>;
         fn files(self: &Engine, id: i64) -> Result<Vec<TorrentFile>>;

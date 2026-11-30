@@ -316,6 +316,7 @@ struct Draft {
     start_immediately: bool,
     requested_magnet: Option<String>,
     previewing: bool,
+    preview_started: Instant,
     submitting: bool,
     files: Vec<TorrentFile>,
     collapsed_folders: HashSet<PathBuf>,
@@ -379,6 +380,8 @@ pub struct Desktop {
     migration_destinations: HashMap<usize, Entity<TextField>>,
     migration_selected: HashSet<usize>,
     migration_invalid: HashSet<usize>,
+    migration_status: HashMap<usize, fero::ImportDestination>,
+    migration_revision: u64,
     migration_problems_only: bool,
     migration_list: ListState,
     migration_importing: bool,
@@ -567,6 +570,8 @@ impl Desktop {
             migration_destinations: HashMap::new(),
             migration_selected: HashSet::new(),
             migration_invalid: HashSet::new(),
+            migration_status: HashMap::new(),
+            migration_revision: 0,
             migration_problems_only: false,
             migration_list: ListState::new(0, ListAlignment::Top, px(0.)),
             migration_importing: false,
@@ -633,6 +638,7 @@ impl Desktop {
             start_immediately: self.preferences.start_immediately,
             requested_magnet: None,
             previewing: false,
+            preview_started: Instant::now(),
             submitting: false,
             files: Vec::new(),
             collapsed_folders: HashSet::new(),
@@ -677,6 +683,11 @@ impl Desktop {
         {
             self.add_scroll.set_offset(Point::default());
         }
+    }
+
+    pub(super) fn report_error(&mut self, message: String, cx: &mut Context<Self>) {
+        self.error = Some(message);
+        cx.notify();
     }
 
     fn on_event(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
@@ -756,9 +767,11 @@ impl Desktop {
                 self.web_running = running;
             }
             Event::WebPassword(password) => self.web_password = password,
-            Event::FeedPreview(result) => self.feed_preview(result),
+            Event::FeedPreview(editor, result) => self.feed_preview(editor, result),
             Event::MigrationPreview(result) => match result {
                 Ok(preview) => {
+                    self.migration_revision += 1;
+                    self.migration_status.clear();
                     self.migration_invalid.clear();
                     self.migration_destinations.clear();
                     self.migration_problems_only = false;
@@ -775,6 +788,18 @@ impl Desktop {
                 }
                 Err(error) => self.error = Some(error),
             },
+            Event::MigrationDestinationChecked(revision, index, path, status) => {
+                if self.migration_revision == revision
+                    && self.migration.is_some()
+                    && self
+                        .migration_destinations
+                        .get(&index)
+                        .is_some_and(|field| Path::new(field.read(cx).text.trim()) == path)
+                {
+                    self.migration_invalid.remove(&index);
+                    self.migration_status.insert(index, status);
+                }
+            }
             Event::MigrationInvalidDestinations(rows) => {
                 self.migration_importing = false;
                 self.migration_invalid = rows.into_iter().collect();
@@ -913,16 +938,13 @@ impl Desktop {
                 }
                 if target == Picker::MigrationDestination {
                     if let Some((index, field)) = view.migration_picker.take()
+                        && view.migration_destinations.get(&index) == Some(&field)
                         && let Ok(Some(path)) =
                             result.map(|paths| paths.and_then(|paths| paths.into_iter().next()))
                     {
                         field.update(cx, |field, cx| {
                             field.set(path.to_string_lossy().into_owned(), cx)
                         });
-                        view.migration_invalid.remove(&index);
-                        if view.migration_problems_only {
-                            view.migration_list.reset(0);
-                        }
                         cx.notify();
                     }
                     return;
@@ -985,6 +1007,7 @@ impl Desktop {
             Source::File(_) => None,
         };
         draft.error = None;
+        draft.preview_started = Instant::now();
         draft.previewing = self
             .commands
             .send(Command::Prepare(draft.revision, source))
@@ -1465,11 +1488,7 @@ impl Desktop {
             .filter(|_| self.inspector_tab == InspectorTab::Files)
             .map(|row| row.id);
         let live = row.and_then(|row| match self.inspector_tab {
-            InspectorTab::Overview
-                if matches!(row.state.as_str(), "Downloading" | "Waiting for peers") =>
-            {
-                Some(LiveInspector::Pieces(row.id))
-            }
+            InspectorTab::Overview => Some(LiveInspector::Overview(row.id)),
             InspectorTab::Peers => Some(LiveInspector::Peers(row.id)),
             InspectorTab::Trackers => Some(LiveInspector::Trackers(row.id)),
             _ => None,
@@ -2514,11 +2533,11 @@ impl Desktop {
                     .line_clamp(2)
                     .tooltip(make_tooltip(row.name.clone(), palette)),
             );
-        let pieces = match &self.live_details {
-            Some(LiveDetails::Pieces(map_id, map)) if *map_id == id && !map.cells.is_empty() => {
-                Some(map)
+        let (pieces, stalled) = match &self.live_details {
+            Some(LiveDetails::Overview(map_id, map, stalled)) if *map_id == id => {
+                (map.as_ref().filter(|map| !map.cells.is_empty()), *stalled)
             }
-            _ => None,
+            _ => (None, None),
         };
         let show_side_by_side = split;
         let downloaded = || {
@@ -2578,6 +2597,7 @@ impl Desktop {
                 .gap(px(12.))
                 .min_w_0()
                 .when(!show_side_by_side, |el| el.child(downloaded()))
+                .when_some(stalled, |el, reason| el.child(quiet(reason, palette)))
                 .when_some(pieces, |el, map| {
                     el.child(download_pieces(map, panel_width, palette))
                 })
@@ -2788,7 +2808,7 @@ impl Desktop {
                     InspectorTab::Overview => details(),
                     InspectorTab::Files => self.transfer_files(id, palette, cx),
                     InspectorTab::Peers => self.transfer_peers(id, panel_width, palette, cx),
-                    InspectorTab::Trackers => self.transfer_trackers(id, paused, palette, cx),
+                    InspectorTab::Trackers => self.transfer_trackers(row, paused, palette, cx),
                 }),
                 ("inspector-tab-in", self.inspector_tab as usize),
                 palette.motion,
@@ -2960,11 +2980,12 @@ impl Desktop {
 
     fn transfer_trackers(
         &self,
-        id: i64,
+        row: &Transfer,
         paused: bool,
         palette: Palette,
         cx: &Context<Self>,
     ) -> Div {
+        let id = row.id;
         let trackers = match &self.live_details {
             Some(LiveDetails::Trackers(transfer_id, result)) if *transfer_id == id => {
                 match result {
@@ -2997,7 +3018,22 @@ impl Desktop {
         div()
             .flex()
             .flex_col()
-            .gap_1()
+            .gap_2()
+            .when_some(crate::stall_reason(row, trackers), |el, reason| {
+                el.child(
+                    div()
+                        .rounded(px(14.))
+                        .bg(palette.tile_colors[0].0)
+                        .p_3()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::BOLD)
+                                .child("Why it’s stalled"),
+                        )
+                        .child(quiet(reason, palette)),
+                )
+            })
             .child(
                 quiet(
                     if trackers.is_empty() {
@@ -3724,12 +3760,10 @@ impl Desktop {
                                     palette.blue,
                                     palette.motion && window.is_window_active(),
                                 ))
-                                .child(
-                                    div()
-                                        .text_color(palette.blue)
-                                        .text_sm()
-                                        .child("Getting the file list…"),
-                                ),
+                                .child(div().text_color(palette.blue).text_sm().child(format!(
+                                    "Getting the file list… {}s elapsed",
+                                    draft.preview_started.elapsed().as_secs()
+                                ))),
                         )
                         .child(quiet(
                             "Only metadata is fetched. Files are downloaded after you confirm.",
@@ -5295,8 +5329,43 @@ mod tests {
     }
 
     #[test]
-    fn completed_filter_includes_finished_transfers_in_multiple_states() {
-        let mut row = Transfer {
+    fn stall_reason_distinguishes_peers_tracker_errors_and_paused_transfers() {
+        let mut row = fixture_transfer();
+        row.paused = false;
+        row.finished = false;
+        row.state = "Waiting for peers".into();
+        assert_eq!(crate::stall_reason(&row, &[]), Some("No peers found yet."));
+        let trackers = [fero::Tracker {
+            url: "http://127.0.0.1/announce".into(),
+            tier: 0,
+            status: "Error".into(),
+            error: "Connection refused".into(),
+        }];
+        assert!(
+            crate::stall_reason(&row, &trackers)
+                .unwrap()
+                .contains("announces failed")
+        );
+        row.known_peers = 4;
+        assert!(
+            crate::stall_reason(&row, &[])
+                .unwrap()
+                .contains("none are connected")
+        );
+        row.state = "Fetching metadata".into();
+        row.has_metadata = false;
+        row.peers = 1;
+        assert!(
+            crate::stall_reason(&row, &[])
+                .unwrap()
+                .contains("send the file list")
+        );
+        row.paused = true;
+        assert_eq!(crate::stall_reason(&row, &trackers), None);
+    }
+
+    fn fixture_transfer() -> Transfer {
+        Transfer {
             id: 1,
             name: "Fixture".into(),
             progress: 1.0,
@@ -5316,7 +5385,12 @@ mod tests {
             has_metadata: true,
             downloaded: 100,
             uploaded: 0,
-        };
+        }
+    }
+
+    #[test]
+    fn completed_filter_includes_finished_transfers_in_multiple_states() {
+        let mut row = fixture_transfer();
         let completed = LibraryFilter::Status(COMPLETED_FILTER);
         assert!(completed.matches(&row, None));
         assert!(LibraryFilter::Status(3).matches(&row, None));

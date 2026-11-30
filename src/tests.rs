@@ -981,6 +981,62 @@ fn qbit_backup_file_only_profile_previews_torrents_idempotently() -> Result<()> 
 }
 
 #[test]
+fn qbit_duplicate_checks_live_file_and_magnet_adds_and_allows_reimport() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let profile = root.join("qbit");
+    let backup = profile.join("BT_backup");
+    fs::create_dir_all(&backup)?;
+    let (torrent, hash, _) = write_fixture(root, root, "local.bin", 4096)?;
+    fs::copy(&torrent, backup.join("local.torrent"))?;
+    fs::write(backup.join("local.fastresume"), b"de")?;
+    let mut library = Library::open_with_network(&root.join("fero.sqlite3"), true)?;
+    let preview = library.preview_qbittorrent(&profile)?;
+    let selected = [(0, root.to_path_buf())];
+    assert_eq!(
+        preview.items[0].check_destination(root)?,
+        ImportDestination::Ready
+    );
+    assert_eq!(
+        preview.items[0].check_destination(&backup)?,
+        ImportDestination::MissingFiles
+    );
+    assert_eq!(
+        preview.items[0].check_destination(&root.join("absent"))?,
+        ImportDestination::Unavailable
+    );
+    for source in [
+        PreparedSource::new(&Source::File(torrent.clone()))?,
+        PreparedSource::from_torrent_bytes(fs::read(&torrent)?)?,
+        PreparedSource::new(&Source::Magnet(format!("magnet:?xt=urn:btih:{hash}")))?,
+    ] {
+        let id = library.add_prepared(&source, root, true, &[])?;
+        assert!(library.preview_qbittorrent(&profile)?.items[0].duplicate);
+        assert!(
+            library
+                .import_qbittorrent(&preview, &selected)
+                .unwrap_err()
+                .to_string()
+                .contains("already present")
+        );
+        library.remove(id, false)?;
+        assert!(!library.preview_qbittorrent(&profile)?.items[0].duplicate);
+    }
+    // Versions before Phase 8 stored qBittorrent imports in the same table as watch-folder history.
+    library.db.execute(
+        "INSERT INTO processed_torrents VALUES (?1)",
+        [ffi::torrent_hashes(&fs::read(&torrent)?, false)?.v1],
+    )?;
+    for _ in 0..2 {
+        assert_eq!(library.import_qbittorrent(&preview, &selected)?, 1);
+        let id = library.snapshot()?[0].id;
+        assert!(library.preview_qbittorrent(&profile)?.items[0].duplicate);
+        library.remove(id, false)?;
+    }
+    Ok(())
+}
+
+#[test]
 fn qbit_backup_mixed_profile_preview_import_and_repeat_are_safe() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let profile = temp.path().join("qbit");
@@ -1557,12 +1613,20 @@ fn watched_torrents_retry_failed_imports_and_stay_processed_across_restart() -> 
     assert!(imported.paused);
     assert_eq!(imported.destination, download.to_str().unwrap());
     assert!(library.management().watch_problem.is_none());
+    let history = library.management().watch_history[&watch].clone();
+    assert_eq!(history.imported, 1);
+    assert!(history.last_import > 0);
+    assert!(!library.management().watch_history.contains_key(&other));
     let imported_id = imported.id;
     drop(library);
 
     fs::copy(&watched_file, other.join("renamed.torrent"))?;
     let mut library = Library::open_with_network(&database, true)?;
-    assert_eq!(library.management().watch_folders, [other, watch]);
+    assert_eq!(
+        library.management().watch_folders,
+        [other.clone(), watch.clone()]
+    );
+    assert_eq!(library.management().watch_history[&watch], history);
     library.scan_watch_folders(Some(&download), false);
     assert_eq!(library.snapshot()?.len(), 2);
     library.remove(imported_id, false)?;
@@ -1573,6 +1637,10 @@ fn watched_torrents_retry_failed_imports_and_stay_processed_across_restart() -> 
     library.scan_watch_folders(Some(&download), false);
     assert!(library.snapshot()?.is_empty());
     assert!(library.management().watch_problem.is_none());
+    fs::rename(&watch, root.join("unplugged"))?;
+    library.scan_watch_folders(Some(&download), false);
+    assert!(library.management().watch_errors[&watch].contains("Watch folder unavailable"));
+    assert_eq!(library.management().watch_history[&watch], history);
     Ok(())
 }
 
@@ -1591,7 +1659,21 @@ fn rss_rules_preview_and_commit_processed_entries_with_the_transfer() -> Result<
         <item><title>Release &amp; Update</title><guid>123</guid><enclosure url="files/a.torrent" type="application/x-bittorrent"/></item>
         <item><title>Preview Release</title><link>magnet:?xt=urn:btih:{hash}</link></item>
         <item><title>Unrelated</title><link>magnet:?xt=urn:btih:{hash}</link></item>
+        <item><title>Release notes</title><link>/notes.html</link></item>
         </channel></rss>"#
+    );
+    let decisions = feed.preview(xml.as_bytes())?;
+    assert_eq!(
+        decisions
+            .iter()
+            .map(|item| (item.matches, item.reason.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            (true, "Matches the filters"),
+            (false, "Excluded · preview"),
+            (false, "No include match"),
+            (false, "No torrent or magnet link"),
+        ]
     );
     let items = feed.matches(xml.as_bytes())?;
     assert_eq!(items.len(), 1);

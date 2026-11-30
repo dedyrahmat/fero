@@ -57,20 +57,39 @@ fn narrow_settings(window: &Window) -> bool {
     window.viewport_size().width < px(732.)
 }
 
-fn import_has_problem(item: &fero::MigrationItem, invalid_destination: bool) -> bool {
-    !item.duplicate && (item.missing || item.bytes.is_empty() || invalid_destination)
+fn import_destination_status(
+    item: &fero::MigrationItem,
+    invalid: bool,
+    checked: Option<fero::ImportDestination>,
+) -> fero::ImportDestination {
+    use fero::ImportDestination::*;
+    if invalid {
+        Unavailable
+    } else {
+        checked.unwrap_or(if item.missing { MissingFiles } else { Ready })
+    }
+}
+
+fn import_has_problem(item: &fero::MigrationItem, status: fero::ImportDestination) -> bool {
+    !item.duplicate && (item.bytes.is_empty() || status != fero::ImportDestination::Ready)
 }
 
 fn import_visible_rows(
     items: &[fero::MigrationItem],
     invalid: &HashSet<usize>,
+    checked: &std::collections::HashMap<usize, fero::ImportDestination>,
     problems_only: bool,
 ) -> Vec<usize> {
     items
         .iter()
         .enumerate()
         .filter_map(|(index, item)| {
-            (!problems_only || import_has_problem(item, invalid.contains(&index))).then_some(index)
+            let status = import_destination_status(
+                item,
+                invalid.contains(&index),
+                checked.get(&index).copied(),
+            );
+            (!problems_only || import_has_problem(item, status)).then_some(index)
         })
         .collect()
 }
@@ -979,9 +998,11 @@ impl Desktop {
         div().flex().flex_col().gap(px(20.))
             .child(quiet("How Fero reaches peers, trackers and feeds, and whether a browser on your network can control it.", palette).max_w(px(540.)))
             .when(suspended || saved != active, |el| el.child(
-                div().rounded(px(16.)).p_4().bg(palette.tile_colors[2].0)
+                div().flex().flex_col().gap_2().rounded(px(16.)).p_4().bg(palette.tile_colors[2].0)
                     .child(icon_label("clock-circle", "Restart Fero to apply saved network settings", palette.ink).font_weight(FontWeight::BOLD))
-                    .child(quiet(format!("Saved {} · Active at startup {}. {}", network_route_text(saved), network_route_text(active), if suspended { "Transfers stay paused until you restart." } else { "Restart to apply the saved values." }), palette))))
+                    .child(quiet(format!("Saved {} · Active at startup {}. {}", network_route_text(saved), network_route_text(active), if suspended { "Transfers stay paused until you restart." } else { "Restart to apply the saved values." }), palette))
+                    .child(div().child(button("restart-fero", "Restart Fero", palette, true)
+                        .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::RestartFero), cx))))))
             .child(div().flex().flex_col().gap_3().pt_3()
                 .child(settings_heading("global", "Connection route", palette))
                 .child(segments(palette).max_w(px(300.)).children(
@@ -1080,11 +1101,24 @@ impl Desktop {
                                 palette,
                             ))
                             .children(self.management.watch_folders.iter().map(|path| {
-                                 div().flex().items_center().gap_2().rounded(px(12.)).bg(palette.paper).px_3().py_2()
-                                     .child(icon("folder-open", palette.quiet, 15.))
-                                     .child(div().font_family(MONO_FONT).text_sm().min_w_0().truncate().child(path.display().to_string()))
+                                let history = self.management.watch_history.get(path);
+                                let imported = history.map_or(0, |history| history.imported);
+                                let last = history
+                                    .and_then(|history| chrono::DateTime::from_timestamp(history.last_import, 0))
+                                    .map(|time| time.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string());
+                                div().flex().flex_col().gap_1().rounded(px(12.)).bg(palette.paper).px_3().py_2()
+                                    .child(div().flex().items_center().gap_2()
+                                        .child(icon("folder-open", palette.quiet, 15.))
+                                        .child(div().font_family(MONO_FONT).text_sm().min_w_0().truncate().child(path.display().to_string())))
+                                    .child(quiet(match last {
+                                        Some(last) => format!("{imported} imported · Last import {last}"),
+                                        None => "0 imported".into(),
+                                    }, palette))
+                                    .when_some(self.management.watch_errors.get(path), |el, error| {
+                                        el.child(quiet(error.clone(), palette).text_color(palette.danger))
+                                    })
                             }))
-                            .when_some(self.management.watch_problem.as_ref(), |el, error| {
+                            .when_some(self.management.watch_problem.as_ref().filter(|_| self.management.watch_errors.is_empty()), |el, error| {
                                 el.child(quiet(error.clone(), palette).text_color(palette.danger))
                             })
                              .when(self.management_loaded && !self.management.watch_folders.is_empty(), |el| {
@@ -1146,12 +1180,20 @@ impl Desktop {
             .iter()
             .enumerate()
             .filter(|(index, item)| {
-                import_has_problem(item, self.migration_invalid.contains(index))
+                import_has_problem(
+                    item,
+                    import_destination_status(
+                        item,
+                        self.migration_invalid.contains(index),
+                        self.migration_status.get(index).copied(),
+                    ),
+                )
             })
             .count();
         let visible = import_visible_rows(
             &preview.items,
             &self.migration_invalid,
+            &self.migration_status,
             self.migration_problems_only,
         );
         if self.migration_list.item_count() != visible.len() {
@@ -1296,24 +1338,48 @@ impl Desktop {
                                 move |position, window, app| {
                                     view.update(app, |view, cx| {
                                         let index = visible[position];
+                                        if !view.migration_destinations.contains_key(&index) {
+                                            let initial = view
+                                                .migration
+                                                .as_ref()
+                                                .expect("import preview")
+                                                .items[index]
+                                                .destination
+                                                .to_string_lossy()
+                                                .into_owned();
+                                            let field = cx.new(|cx| {
+                                                let mut field =
+                                                    TextField::new("Save folder", false, cx);
+                                                field.set(initial.clone(), cx);
+                                                field
+                                            });
+                                            let mut previous = PathBuf::from(initial.trim());
+                                            cx.observe(&field, move |view, field, cx| {
+                                                if view.migration_destinations.get(&index)
+                                                    != Some(&field)
+                                                {
+                                                    return;
+                                                }
+                                                let path =
+                                                    PathBuf::from(field.read(cx).text.trim());
+                                                if path != previous {
+                                                    previous = path.clone();
+                                                    view.send(
+                                                        Command::CheckMigrationDestination(
+                                                            view.migration_revision,
+                                                            index,
+                                                            path,
+                                                        ),
+                                                        cx,
+                                                    );
+                                                }
+                                            })
+                                            .detach();
+                                            view.migration_destinations.insert(index, field);
+                                        }
                                         let item =
                                             &view.migration.as_ref().expect("import preview").items
                                                 [index];
-                                        view.migration_destinations.entry(index).or_insert_with(
-                                            || {
-                                                cx.new(|cx| {
-                                                    let mut field =
-                                                        TextField::new("Save folder", false, cx);
-                                                    field.set(
-                                                        item.destination
-                                                            .to_string_lossy()
-                                                            .into_owned(),
-                                                        cx,
-                                                    );
-                                                    field
-                                                })
-                                            },
-                                        );
                                         view.import_row(index, item, wide, controls, window, cx)
                                             .into_any_element()
                                     })
@@ -1400,14 +1466,18 @@ impl Desktop {
         cx: &Context<Self>,
     ) -> Div {
         let destination = &self.migration_destinations[&index];
-        let invalid = self.migration_invalid.contains(&index);
+        let destination_status = import_destination_status(
+            item,
+            self.migration_invalid.contains(&index),
+            self.migration_status.get(&index).copied(),
+        );
         let (status, status_color) = if item.duplicate {
             ("Already in Fero · skipped", palette.seed)
         } else if item.bytes.is_empty() {
             ("Torrent file missing", palette.danger)
-        } else if invalid {
+        } else if destination_status == fero::ImportDestination::Unavailable {
             ("Destination unavailable", palette.danger)
-        } else if item.missing {
+        } else if destination_status == fero::ImportDestination::MissingFiles {
             ("Existing files not found", palette.danger)
         } else {
             ("Ready · will verify", palette.download)
@@ -1428,7 +1498,7 @@ impl Desktop {
             .min_w_0()
             .when(!wide, |el| el.flex_col())
             .when(wide, |el| el.items_center())
-            .when(import_has_problem(item, invalid), |el| {
+            .when(import_has_problem(item, destination_status), |el| {
                 el.bg(palette.tile_colors[0].0)
             })
             .child(
@@ -1659,15 +1729,22 @@ impl Desktop {
                             .bg(palette.paper)
                             .p_3()
                             .child(settings_caption("PREVIEW MATCHES", palette))
-                            .child(quiet(format!("{} matching items", items.len()), palette))
-                            .children(
-                                items
-                                    .iter()
-                                    .take(50)
-                                    .map(|item| div().text_sm().child(item.title.clone())),
-                            )
+                            .child(quiet(
+                                format!(
+                                    "{} of {} items match",
+                                    items.iter().filter(|item| item.matches).count(),
+                                    items.len()
+                                ),
+                                palette,
+                            ))
+                            .children(items.iter().take(50).map(|item| {
+                                div().text_sm().child(item.title.clone()).child(
+                                    quiet(item.reason.clone(), palette)
+                                        .when(item.matches, |el| el.text_color(palette.accent_ink)),
+                                )
+                            }))
                             .when(items.len() > 50, |el| {
-                                el.child(quiet("Showing the first 50 matches.", palette))
+                                el.child(quiet("Showing the first 50 items.", palette))
                             }),
                     )
                 },
@@ -1815,11 +1892,15 @@ impl Desktop {
             ..palette
         };
         let has_web = self.web_settings.is_some();
+        let enabled = self
+            .web_settings
+            .as_ref()
+            .is_some_and(|settings| settings.enabled);
         let columns = if narrow_settings(window) { 1 } else { 2 };
         div().flex().flex_col().gap_3().pt_3()
             .child(div().flex().items_center().justify_between().gap_2()
                 .child(settings_heading("wi-fi-router", "LAN access", palette))
-                .child(quiet(if self.web_running { "On" } else if has_web { "Stopped" } else { "Off" }, palette)
+                .child(quiet(if self.web_running { "On" } else if enabled { "Stopped" } else { "Off" }, palette)
                     .when(self.web_running, |el| el.text_color(palette.accent_ink))))
             .child(self.settings_fields(form, &[0, 1], columns, palette, window, cx))
             .child(self.settings_fields(form, &[2, 3], columns, palette, window, cx))
@@ -1855,7 +1936,7 @@ impl Desktop {
                         cx.notify();
                     })))
                     .when(has_web, |el| {
-                        el.child(button("disable-web", "Disable", controls, false).on_click(cx.listener(|view, _, _, cx| view.send(Command::DisableWeb, cx))))
+                        el.child(button("toggle-web", if enabled { "Disable" } else { "Enable LAN access" }, controls, false).on_click(cx.listener(move |view, _, _, cx| view.send(Command::SetWebEnabled(!enabled), cx))))
                     }),
             )
             .children(self.settings_form_error(form, palette))
@@ -2013,9 +2094,12 @@ fn import_problem_filter_keeps_original_row_indices() {
         ready,
     ];
     let invalid = HashSet::from([1, 4]);
-    assert_eq!(import_visible_rows(&items, &invalid, true), [2, 3, 4]);
     assert_eq!(
-        import_visible_rows(&items, &invalid, false),
+        import_visible_rows(&items, &invalid, &Default::default(), true),
+        [2, 3, 4]
+    );
+    assert_eq!(
+        import_visible_rows(&items, &invalid, &Default::default(), false),
         [0, 1, 2, 3, 4]
     );
 }

@@ -37,6 +37,7 @@ public:
     bool add(int64_t id, rust::Slice<const uint8_t> source, rust::Str destination,
              rust::Slice<const uint8_t> resume, rust::Slice<const uint32_t> skipped_files,
              AddOptions options);
+    rust::Vec<TorrentHashes> library_hashes() const;
     void fetch_metadata(rust::Str magnet, rust::Str destination);
     rust::Vec<TorrentFile> metadata() const;
     rust::Vec<TorrentFile> files(int64_t id) const;
