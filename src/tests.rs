@@ -1959,7 +1959,7 @@ fn swarm_restart_and_reseed(format: TorrentFormat) -> Result<()> {
     assert!(strip.iter().any(|&cell| cell > 0));
     assert!(strip.iter().any(|&cell| cell < 2));
     let pieces = download.pieces(id)?;
-    assert!(pieces.available_copies_milli >= 2000);
+    assert_eq!(pieces.available_copies_milli, 2000);
     assert_eq!(pieces.piece_size, 16 * 1024);
     assert_eq!(pieces.total as usize, payload.len() / (16 * 1024));
     assert_eq!(pieces.cells.len(), pieces.total as usize);

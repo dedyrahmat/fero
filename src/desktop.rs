@@ -308,6 +308,30 @@ enum Picker {
     MigrationDestination,
 }
 
+#[derive(Default)]
+struct SpaceCheck {
+    revision: u64,
+    destination: Option<PathBuf>,
+    result: Option<Result<u64, String>>,
+}
+
+impl SpaceCheck {
+    fn request(&mut self, path: Option<PathBuf>, revision: &mut u64) -> Option<Command> {
+        if self.destination == path {
+            return None;
+        }
+        *revision += 1;
+        self.revision = *revision;
+        self.destination = path.clone();
+        self.result = None;
+        path.map(|path| Command::CheckDestinationSpace(self.revision, path))
+    }
+
+    fn matches(&self, revision: u64, path: Option<PathBuf>) -> bool {
+        self.revision == revision && self.destination == path
+    }
+}
+
 struct Draft {
     revision: u64,
     mode: AddMode,
@@ -317,9 +341,7 @@ struct Draft {
     requested_magnet: Option<String>,
     previewing: bool,
     preview_started: Instant,
-    space_revision: u64,
-    space_destination: Option<PathBuf>,
-    available_space: Option<Result<u64, String>>,
+    space: SpaceCheck,
     submitting: bool,
     files: Vec<TorrentFile>,
     collapsed_folders: HashSet<PathBuf>,
@@ -374,6 +396,7 @@ pub struct Desktop {
     settings_scroll: ScrollHandle,
     about_notices_open: bool,
     default_folder_field: Entity<TextField>,
+    default_folder_space: SpaceCheck,
     folder_error: Option<String>,
     folder_saving: bool,
     starts_at_login: Option<bool>,
@@ -467,8 +490,17 @@ impl Desktop {
             cx.notify();
         })
         .detach();
-        cx.observe(&default_folder_field, |_, _, cx| cx.notify())
-            .detach();
+        cx.observe(&default_folder_field, |view, field, cx| {
+            if view.settings
+                && let Some(command) = view
+                    .default_folder_space
+                    .request(absolute_folder(&field.read(cx).text), &mut view.revision)
+            {
+                view.send(command, cx);
+            }
+            cx.notify();
+        })
+        .detach();
         cx.observe(&file_search, |view, _, cx| {
             if let Some(draft) = &mut view.draft {
                 draft.file_limit = FILE_PAGE_SIZE;
@@ -571,6 +603,7 @@ impl Desktop {
             settings_scroll: ScrollHandle::new(),
             about_notices_open: false,
             default_folder_field,
+            default_folder_space: SpaceCheck::default(),
             folder_error: None,
             folder_saving: false,
             starts_at_login: None,
@@ -652,9 +685,7 @@ impl Desktop {
             requested_magnet: None,
             previewing: false,
             preview_started: Instant::now(),
-            space_revision: 0,
-            space_destination: None,
-            available_space: None,
+            space: SpaceCheck::default(),
             submitting: false,
             files: Vec::new(),
             collapsed_folders: HashSet::new(),
@@ -846,10 +877,16 @@ impl Desktop {
             Event::DestinationSpace(revision, result) => {
                 let entered = self.entered_destination(cx);
                 if let Some(draft) = &mut self.draft
-                    && draft.space_revision == revision
-                    && draft.space_destination == entered
+                    && draft.space.matches(revision, entered)
                 {
-                    draft.available_space = Some(result);
+                    draft.space.result = Some(result);
+                } else if self.settings
+                    && self.default_folder_space.matches(
+                        revision,
+                        absolute_folder(&self.default_folder_field.read(cx).text),
+                    )
+                {
+                    self.default_folder_space.result = Some(result);
                 }
             }
             Event::Prepared(revision, result) => {
@@ -1430,16 +1467,10 @@ impl Desktop {
 
     fn check_destination_space(&mut self, cx: &mut Context<Self>) {
         let entered = self.entered_destination(cx);
-        let Some(draft) = &mut self.draft else { return };
-        if draft.space_destination == entered {
-            return;
-        }
-        self.revision += 1;
-        draft.space_revision = self.revision;
-        draft.space_destination = entered.clone();
-        draft.available_space = None;
-        if let Some(path) = entered {
-            self.send(Command::CheckDestinationSpace(self.revision, path), cx);
+        if let Some(draft) = &mut self.draft
+            && let Some(command) = draft.space.request(entered, &mut self.revision)
+        {
+            self.send(command, cx);
         }
     }
 
@@ -1494,6 +1525,7 @@ impl Desktop {
         }
         self.settings = open;
         if !open {
+            self.default_folder_space = SpaceCheck::default();
             self.close_network_choices(cx);
         }
         self.sort_open = false;
@@ -2644,12 +2676,20 @@ impl Desktop {
                 .when(!show_side_by_side, |el| el.child(downloaded()))
                 .when_some(stalled, |el, reason| el.child(quiet(reason, palette)))
                 .when_some(pieces, |el, map| {
-                    el.child(download_pieces(map, panel_width, palette))
-                        .child(detail(
-                            "Swarm availability",
-                            swarm_availability(map),
-                            palette,
-                        ))
+                    el.child(download_pieces(map, panel_width, palette)).child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .justify_between()
+                            .gap_2()
+                            .child(quiet("Swarm availability", palette))
+                            .child(
+                                div()
+                                    .font_family(MONO_FONT)
+                                    .text_xs()
+                                    .child(swarm_availability(map)),
+                            ),
+                    )
                 })
                 .when_some(self.download_history.get(&id), |el, history| {
                     el.child(download_chart(history, palette))
@@ -3797,7 +3837,7 @@ impl Desktop {
                             ),
                     ),
             )
-            .when_some(draft.available_space.as_ref(), |el, space| {
+            .when_some(draft.space.result.as_ref(), |el, space| {
                 let selected = if reviewing { format!("{} selected", quantity(picked_bytes)) } else { "Download size unknown".into() };
                 let (available, insufficient) = match space {
                     Ok(bytes) => (
@@ -5358,6 +5398,25 @@ pub(crate) fn row_rate(row: &Transfer) -> (Option<(&'static str, i64)>, Option<S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn destination_space_rejects_old_results_even_when_the_path_is_reselected() {
+        let mut sequence = 0;
+        let mut dialog = SpaceCheck::default();
+        let mut settings = SpaceCheck::default();
+        let first = Some(PathBuf::from("first"));
+        let second = Some(PathBuf::from("second"));
+
+        assert!(dialog.request(first.clone(), &mut sequence).is_some());
+        let old = sequence;
+        assert!(settings.request(first.clone(), &mut sequence).is_some());
+        assert!(!settings.matches(old, first.clone()));
+        assert!(dialog.request(second, &mut sequence).is_some());
+        assert!(dialog.request(first.clone(), &mut sequence).is_some());
+        assert!(!dialog.matches(old, first.clone()));
+        assert!(dialog.matches(sequence, first.clone()));
+        assert!(dialog.request(first, &mut sequence).is_none());
+    }
 
     #[test]
     fn review_tree_keeps_paths_and_indices_when_collapsing_or_searching() {

@@ -406,19 +406,30 @@ rust::Vec<PieceStrip> Engine::row_pieces(rust::Slice<const int64_t> ids) const {
 PieceMap Engine::pieces(int64_t id) const {
     auto const& handle = torrents_.at(id);
     auto const status = handle.status(lt::torrent_handle::query_pieces
-                                     | lt::torrent_handle::query_torrent_file
-                                     | lt::torrent_handle::query_distributed_copies);
+                                     | lt::torrent_handle::query_torrent_file);
     auto const info = status.torrent_file.lock();
     if (!info || info->num_pieces() == 0) return {};
 
     auto const total = info->num_pieces();
     // Keep the panel and bridge payload bounded even for very large torrents.
     auto const cells = std::min(total, 640);
+    int64_t available_copies = -1;
+    if (!status.is_seeding) {
+        available_copies = 0;
+        if (status.num_peers > 0) {
+            std::vector<int> availability;
+            handle.piece_availability(availability);
+            if (!availability.empty()) {
+                auto const minimum = *std::min_element(availability.begin(), availability.end());
+                auto const more = std::count_if(availability.begin(), availability.end(),
+                    [minimum](int count) { return count > minimum; });
+                available_copies = int64_t{minimum} * 1000
+                    + int64_t{more} * 1000 / static_cast<int64_t>(availability.size());
+            }
+        }
+    }
     PieceMap result{static_cast<uint32_t>(total), 0,
-                    static_cast<uint32_t>(info->piece_length()),
-                    status.distributed_full_copies < 0 ? -1
-                        : int64_t{status.distributed_full_copies} * 1000 + status.distributed_fraction,
-                    {}};
+                    static_cast<uint32_t>(info->piece_length()), available_copies, {}};
     result.have = piece_cells(status, total, cells, result.cells);
     for (auto const& piece : handle.get_download_queue()) {
         auto const index = static_cast<int>(piece.piece_index);

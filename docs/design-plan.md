@@ -93,7 +93,7 @@ Library screenshots at 1060×700 and 480×540, dark and light, showed the three 
 
 ### Phase 3: Library screen
 
-**Status: complete.** The library uses the Freight layout and keeps the existing actions and filters (`src/desktop.rs`, `src/desktop/management.rs`, `src/desktop/motion.rs`). The segmented bar fills from aggregate progress; real piece data remains Phase 9.
+**Status: complete.** The library uses the Freight layout and keeps the existing actions and filters (`src/desktop.rs`, `src/desktop/management.rs`, `src/desktop/motion.rs`). Phase 9 replaced the original aggregate strip with verified piece data.
 
 - [x] **Wide library and selection** ([Main](../design/mockup/png/Main.png), [Inspect](../design/mockup/png/Inspect.png)). The active route sits above Settings. One inverse selection toolbar replaces the regular toolbar and shows selected versus matching transfers. The selected row stays single-height; its actions are in the inspector.
 - [x] **Narrow library** ([Narrow](../design/mockup/png/Narrow.png)). The mark, search and Add action share a header. Filters wrap as compact chips with inverse selection. The current filters and library actions occupy additional rows compared with the sample board.
@@ -119,9 +119,9 @@ Library screenshots at 1060×700 and 480×540, dark and light, showed the three 
 **Status: complete.** Settings follows the Freight export (`1795876870-6cc0`) using real settings and existing save and validation in `src/desktop/settings.rs` and `src/desktop/management.rs`.
 
 - [x] **Wide Settings shell** ([Downloads](../design/mockup/png/Downloads.png), [Appearance](../design/mockup/png/Appearance.png)). A small **Back to library** action, flat icon sidebar with inverse selection and live summaries, and a bounded content column. The library footer stays in the library. About uses the same shell and keeps its notices.
-- [x] **Downloads** ([board](../design/mockup/png/Downloads.png)). Icon-led cards, a single folder field with **Browse…** and **Save Folder**, explanatory magnet choices, inline limits, and a striped 24-hour schedule with times and caps. Separate active download and seed limits and explicit save actions are retained. The free-space readout is Phase 9.
+- [x] **Downloads** ([board](../design/mockup/png/Downloads.png)). Icon-led cards, a single folder field with **Browse…** and **Save Folder**, explanatory magnet choices, inline limits, and a striped 24-hour schedule with times and caps. Separate active download and seed limits and explicit save actions are retained. Phase 9 added the default volume’s free-space readout.
 - [x] **Appearance** ([board](../design/mockup/png/Appearance.png)). **System**, **Yard · light** and **Depot · dark** keep the existing stored values. Distinct ten-cell accent previews and adjacent Row spacing and Reduce motion cards. The app keeps its Collapse sidebar preference and the Phase 1 downloading color.
-- [x] **Network & remote access** ([board](../design/mockup/png/Settings.png)). A restart banner distinguishes saved and active routes above the inline **Direct / SOCKS5 / VPN** controls. LAN address, TLS and phone-access details are inline. VPN DNS presets remain Phase 7; the restart action and preserving LAN settings when off remain Phase 8; discovered interface/address selectors and connection state remain Phase 9.
+- [x] **Network & remote access** ([board](../design/mockup/png/Settings.png)). A restart banner distinguishes saved and active routes above the inline **Direct / SOCKS5 / VPN** controls. LAN address, TLS and phone-access details are inline. Phases 7–9 added DNS presets, restart, the LAN toggle, interface and address pickers, and connection state.
 - [x] **Automation & startup** ([board](../design/mockup/png/Automation.png)). Watched-folder paths and their existing actions, feed selection with inline URL and filters, **Preview Matches**, **Save feed**, and a Background card. Per-item decisions and watched-folder statistics/status remain Phase 8.
 - [x] **Import library** ([review board](../design/mockup/png/Import.png)). The dedicated **Choose → Review → Import** layout shows the source, real duplicate and missing-file statuses, Name/Category/Destination/Status rows, folder correction, and a paused-import footer with **Back** and the selected count. **Show problems only** and rendering only visible rows remain Phase 7; duplicate detection and destination revalidation remain Phase 8.
 - [x] **Narrow Settings** ([board](../design/mockup/png/NarrowSettings.png)). Category cards show summaries, chevrons and an accent tint for the current category. Detail has a **Settings** back chip beside its title. Downloads has equal-width **Browse…** and **Save Folder** actions and compact segmented choices; Save is disabled without a valid change.
@@ -132,7 +132,7 @@ Library screenshots at 1060×700 and 480×540, dark and light, showed the three 
 
 **Status: complete.** The phone page uses system fonts and retains HTTPS authentication and the existing content security policy.
 
-- [x] **Phone layout** ([Phone](../design/mockup/png/Phone.png)). Compact signed-in header, magnet defaults, secondary `.torrent` upload, state-specific transfer metadata, and a short About line with expandable notices. Refresh stays in the header; totals and seed/peer counts remain Phase 7, and the web mark remains Phase 10.
+- [x] **Phone layout** ([Phone](../design/mockup/png/Phone.png)). Compact signed-in header, magnet defaults, secondary `.torrent` upload, state-specific transfer metadata, and a short About line with expandable notices. Refresh stays in the header. Phase 7 added totals and peer counts, and Phase 10 updated the mark.
 - [x] Export the boards as static HTML into `design/mockup/` (done early, 2026-11-29; rebuild with `design/mockup/tools/render.py`).
 - [x] Delete `design/fero-desktop.html` and point any links at `design/mockup/`.
 - [x] Update `readme.md`, `docs/using-fero.md` (Appearance), `PLAN.md` (Desktop experience) and `docs/development.md`. Mark the old screenshots as outdated.
@@ -179,15 +179,19 @@ Each box can be its own pull request. Add a Rust test for each new rule or data 
 
 **Verification on macOS 15.8.3 (Intel):** The locked build and tests passed with 29 engine and 16 desktop tests. Two opt-in tests remain ignored by default. The desktop fixture changed an import row from missing files to unavailable and then ready as the path was edited. The imported transfer remained paused at 100% and showed a complete piece map across a settings restart. The new process listened on the saved port. Checked the no-peer explanation, magnet timer, watched-folder history and unavailable status, and per-item RSS results on the native desktop. Checked light and dark at 1060 pixels wide, and tab focus and RSS results at 480 × 542 in light. The HTTPS loopback listener closed when disabled and accepted the original password when enabled again. Requests without credentials returned 401.
 
-### Phase 9: Torrent engine (C++, bridge, worker, interface)
+### Phase 9: Torrent engine
 
-- [ ] Free disk space warning (Phase 2 of "Settings and production readiness" in `PLAN.md`).
-- [ ] Disk-full detection that doesn't depend on translated error text. Moving existing transfers stays deferred.
-- [ ] Interface and LAN address dropdowns with connected state. Check that Windows adapter names are readable.
-- [ ] Next tracker announce; DHT status; peer progress and encryption.
-- [ ] Swarm availability.
-- [ ] Real piece strip on every row, last. Ship only if 1,000 transfers stay responsive.
+- [x] Check free space on the worker as the destination changes. Compare the selected file size with available space without blocking Add. Show available space for the default folder in Settings.
+- [x] Report disk-full errors using the native error code. Resume retries writes after space is freed. Moving existing transfers remains deferred.
+- [x] Discover VPN interfaces and permitted LAN addresses with connection state. Windows displays UTF-8 adapter names and saves the routing GUID.
+- [x] Show tracker announce timing, DHT status, peer progress, and connection encryption.
+- [x] Show swarm availability based on pieces advertised by connected peers. The picker stops tracking availability while seeding.
+- [x] Render verified pieces in each transfer row. Batch requests around the viewport so the work stays bounded as the library grows.
+
+**Verification:** On macOS 15.8.3 (Intel), a 128 MiB selection warned on a 48 MiB HFS+ test volume. Deselecting the 112 MiB file cleared the warning. Editing through a missing folder to a folder on the system volume showed the latest result, and a magnet before metadata reported an unknown download size. The full-volume loopback test freed space, resumed, and matched the source byte for byte. The 1,000-transfer desktop fixture retained responsive scrolling and search with verified, noncontiguous strips. Across 56 viewport positions, the worker measured a 5.8 ms p95 for snapshot and piece-strip work. Checked 1060- and 480-pixel layouts in light and dark, including Tab focus in narrow Settings. The Windows runner read live adapter names, verified Unicode decoding, and compiled the icon resource. The full Windows desktop remains part of installed-release qualification.
 
 ### Phase 10: System icons
 
-- [ ] New logo for the tray, `Fero.icns`, `Fero.ico` and the phone page.
+- [x] Use the Freight mark for the tray, macOS `Fero.icns`, Windows `Fero.ico`, Linux application icon, and phone page.
+
+**Verification:** The macOS package built and its disk image passed checksum verification. The macOS tray uses a monochrome template, and Linux and Windows use the color tray asset. The Windows SDK accepted the ICO resource. The authenticated HTTPS phone page served the exact shared Freight SVG.

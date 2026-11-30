@@ -50,9 +50,9 @@ Phase 1 is in progress. The import preview renders visible rows on demand and re
 
 ### Phase 2 — Warn before a download runs out of space
 
-- [ ] Show selected download size alongside available space on the chosen destination volume. Check available space on the worker when the destination changes, and update the warning when file selection changes.
-- [ ] Keep the warning advisory: existing data may reduce the space required, and magnets without metadata have an unknown size. Handle unavailable folders and ignore stale results from earlier destinations. Use no background polling.
-- [ ] Verify a destination with insufficient space, a folder on another volume, rapid destination changes, and a magnet without metadata.
+- [x] Show selected download size alongside available space on the chosen destination volume. Check available space on the worker when the destination changes, and update the warning when file selection changes.
+- [x] Keep the warning advisory: existing data may reduce the space required, and magnets without metadata have an unknown size. Handle unavailable folders and ignore stale results from earlier destinations. Use no background polling.
+- [x] Verify a destination with insufficient space, a folder on another volume, rapid destination changes, and a magnet without metadata.
 
 ### Phase 3 — Qualify installed releases
 

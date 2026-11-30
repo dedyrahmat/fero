@@ -749,6 +749,18 @@ impl Desktop {
                             ),
                     ),
             )
+            .when_some(self.default_folder_space.result.as_ref(), |el, result| {
+                el.child(quiet(
+                    match result {
+                        Ok(bytes) => format!(
+                            "{} available on this volume",
+                            quantity(i64::try_from(*bytes).unwrap_or(i64::MAX))
+                        ),
+                        Err(_) => "Free space unavailable for this folder".into(),
+                    },
+                    palette,
+                ))
+            })
             .child(
                 div()
                     .flex()
@@ -1162,9 +1174,9 @@ impl Desktop {
                         })
                         .children(options.into_iter().enumerate().map(
                             move |(row, (value, (name, connected)))| {
-                                let label = if value == name {
+                                let label = if choice == NetworkChoice::Vpn {
                                     format!(
-                                        "{value} · {}",
+                                        "{name} · {}",
                                         if connected {
                                             "Connected"
                                         } else {
