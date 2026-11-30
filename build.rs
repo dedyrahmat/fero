@@ -5,6 +5,7 @@ fn main() {
     println!("cargo:rerun-if-changed=src/bridge.rs");
     println!("cargo:rerun-if-changed=native/engine.h");
     println!("cargo:rerun-if-changed=native/engine.cc");
+    println!("cargo:rerun-if-changed=native/windows/interface_names.h");
 
     let mut bridge = cxx_build::bridge("src/bridge.rs");
     bridge.file("native/engine.cc").include(".").std("c++17");
@@ -48,6 +49,7 @@ fn main() {
         );
         println!("cargo:rustc-link-lib=dylib=torrent-rasterbar");
         println!("cargo:rustc-link-lib=dylib=ws2_32");
+        println!("cargo:rustc-link-lib=dylib=iphlpapi");
         return;
     }
 

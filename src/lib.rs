@@ -18,7 +18,7 @@ use std::{
 };
 
 pub use automation::{BandwidthSchedule, FeedDecision, FeedItem, Subscription};
-pub use bridge::ffi::{Peer, PieceMap, TorrentFile, Tracker, Transfer};
+pub use bridge::ffi::{NetworkInterface, Peer, PieceMap, TorrentFile, Tracker, Transfer};
 pub use management::{Bandwidth, LibraryLimits, Management, NetworkSettings, TransferOptions};
 
 #[derive(Clone, Debug)]
@@ -1269,12 +1269,29 @@ impl Library {
         Ok(self.engine.files(id)?)
     }
 
+    pub fn refresh_row_pieces(&self, rows: &mut [Transfer], visible: &[i64]) -> Result<()> {
+        let mut strips: HashMap<_, _> = self
+            .engine
+            .row_pieces(visible)?
+            .into_iter()
+            .map(|strip| (strip.id, strip.cells))
+            .collect();
+        for row in rows {
+            row.row_pieces = strips.remove(&row.id).unwrap_or_default();
+        }
+        Ok(())
+    }
+
     pub fn pieces(&self, id: i64) -> Result<PieceMap> {
         Ok(self.engine.pieces(id)?)
     }
 
     pub fn peers(&self, id: i64) -> Result<Vec<Peer>> {
         Ok(self.engine.peers(id)?)
+    }
+
+    pub fn dht_status(&self, id: i64) -> Result<String> {
+        Ok(self.engine.dht_status(id)?)
     }
 
     pub fn trackers(&self, id: i64) -> Result<Vec<Tracker>> {
@@ -1349,6 +1366,19 @@ impl Library {
         transaction.commit()?;
         Ok(())
     }
+}
+
+pub fn network_interfaces() -> Result<Vec<NetworkInterface>> {
+    let mut interfaces = ffi::network_interfaces()?;
+    interfaces
+        .sort_unstable_by(|a, b| (&a.name, &a.id, &a.address).cmp(&(&b.name, &b.id, &b.address)));
+    interfaces.dedup();
+    Ok(interfaces)
+}
+
+pub fn available_download_space(destination: &Path) -> Result<u64> {
+    ensure!(destination.is_absolute(), "Choose an absolute folder path");
+    Ok(ffi::available_space(download_folder(destination)?)?)
 }
 
 fn download_folder(destination: &Path) -> Result<&str> {

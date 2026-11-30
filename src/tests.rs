@@ -1333,7 +1333,14 @@ fn tracker_status_updates_after_reannounce() -> Result<()> {
 
     respond("d8:intervali3600e12:min intervali1e5:peers0:e")?;
     wait(|| library.trackers(id).unwrap()[0].status == "Working");
-    assert_eq!(library.trackers(id)?[0].url, tracker_url);
+    let tracked = library.trackers(id)?;
+    assert_eq!(tracked[0].url, tracker_url);
+    assert!(
+        (3500..=3601).contains(&tracked[0].next_announce_secs),
+        "{}",
+        tracked[0].next_announce_secs
+    );
+    assert_eq!(library.dht_status(id)?, "Off for current route");
     library.reannounce(id)?;
     respond("d14:failure reason14:tracker closede")?;
     wait(|| library.trackers(id).unwrap()[0].status == "Error");
@@ -1936,11 +1943,23 @@ fn swarm_restart_and_reseed(format: TorrentFormat) -> Result<()> {
                     peer.endpoint == format!("127.0.0.1:{port}")
                         && peer.seed
                         && peer.transport == "TCP"
+                        && peer.progress_ppm == 1_000_000
+                        && matches!(
+                            peer.encryption.as_str(),
+                            "Encrypted" | "Handshake only" | "Plain" | "TLS"
+                        )
                         && peer.downloaded > 0
                 })
             })
     });
+    let mut rows = download.snapshot()?;
+    download.refresh_row_pieces(&mut rows, &[id, i64::MAX])?;
+    let strip = &rows[0].row_pieces;
+    assert_eq!(strip.len(), 32);
+    assert!(strip.iter().any(|&cell| cell > 0));
+    assert!(strip.iter().any(|&cell| cell < 2));
     let pieces = download.pieces(id)?;
+    assert!(pieces.available_copies_milli >= 2000);
     assert_eq!(pieces.piece_size, 16 * 1024);
     assert_eq!(pieces.total as usize, payload.len() / (16 * 1024));
     assert_eq!(pieces.cells.len(), pieces.total as usize);
@@ -2193,5 +2212,140 @@ fn desktop_acceptance() -> Result<()> {
     );
     println!("The download and second peer both match the source byte for byte.");
     press_enter("Quit Fero to release the temporary library.")?;
+    Ok(())
+}
+
+#[test]
+fn disk_space_checks_the_chosen_folder() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let unicode = temp.path().join("fichiers 日本語");
+    fs::create_dir(&unicode)?;
+    assert!(available_download_space(&unicode)? > 0);
+    assert!(available_download_space(&unicode.join("missing")).is_err());
+    assert!(available_download_space(Path::new(".")).is_err());
+    Ok(())
+}
+
+#[test]
+fn network_discovery_returns_readable_names_and_numeric_addresses() -> Result<()> {
+    let interfaces = network_interfaces()?;
+    assert!(!interfaces.is_empty());
+    for interface in &interfaces {
+        assert!(!interface.id.is_empty());
+        assert!(!interface.name.is_empty());
+        assert!(
+            !interface
+                .name
+                .chars()
+                .any(|character| character.is_control() || character == '\u{fffd}')
+        );
+        assert!(
+            interface
+                .address
+                .split('%')
+                .next()
+                .unwrap()
+                .parse::<std::net::IpAddr>()
+                .is_ok(),
+            "{}",
+            interface.address
+        );
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a small disposable volume provided by FERO_TEST_FULL_VOLUME"]
+fn download_reports_a_full_volume_and_resumes_after_space_is_freed() -> Result<()> {
+    let full_volume = fs::canonicalize(
+        std::env::var_os("FERO_TEST_FULL_VOLUME")
+            .context("Set FERO_TEST_FULL_VOLUME to a small, disposable mounted volume")?,
+    )?;
+    let free = available_download_space(&full_volume)?;
+    ensure!(
+        (16..=128).contains(&(free / (1024 * 1024))),
+        "Use a small disposable volume with 16–128 MiB available"
+    );
+
+    let destination = tempfile::tempdir_in(&full_volume)?;
+    let filler = destination.path().join("space-reservation");
+    let mut reserve = fs::File::create(&filler)?;
+    let chunk = vec![0x55; 64 * 1024];
+    while available_download_space(destination.path())? > 2 * 1024 * 1024 {
+        reserve.write_all(&chunk)?;
+    }
+    reserve.sync_all()?;
+    drop(reserve);
+
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let (torrent, _, payload) = write_fixture(root, root, "full-volume.bin", 8 * 1024 * 1024)?;
+    let mut seed = Library::open_with_network(&root.join("seed.sqlite3"), true)?;
+    seed.add(Source::File(torrent.clone()), root)?;
+    wait(|| seed.snapshot().unwrap()[0].finished);
+    let port = seed.engine.listen_port();
+
+    let mut download = Library::open_with_network(&root.join("download.sqlite3"), true)?;
+    let id = download.add(Source::File(torrent), destination.path())?;
+    download.engine.pin_mut().connect_local(id, port)?;
+    wait(|| {
+        let row = &download.snapshot().unwrap()[0];
+        row.error.contains("Destination volume is full")
+    });
+    assert_eq!(download.snapshot()?[0].state, "Error");
+    fs::remove_file(filler)?;
+    download.set_paused(id, false)?;
+    download.engine.pin_mut().connect_local(id, port)?;
+    wait(|| download.snapshot().unwrap()[0].finished);
+    assert_eq!(
+        fs::read(destination.path().join("full-volume.bin"))?,
+        payload
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "performance gate for the row piece map"]
+fn viewport_piece_strips_in_a_thousand_transfer_library() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let mut library = Library::open_with_network(&root.join("library.sqlite3"), true)?;
+    let payload = vec![0x20; 128 * 1024];
+    for i in 0..1000 {
+        let name = format!("transfer-{i:04}.bin");
+        let (bytes, _) = swarm_metainfo(TorrentFormat::V1, &name, &[(&name, &payload)]);
+        library.add_prepared(&PreparedSource::from_torrent_bytes(bytes)?, root, true, &[])?;
+    }
+    let mut elapsed = Vec::new();
+    for offset in (0..950).step_by(17) {
+        let start = Instant::now();
+        let mut rows = library.snapshot()?;
+        let viewport = rows[offset..offset + 50]
+            .iter()
+            .map(|row| row.id)
+            .collect::<Vec<_>>();
+        library.refresh_row_pieces(&mut rows, &viewport)?;
+        elapsed.push(start.elapsed());
+        assert_eq!(rows.len(), 1000);
+        assert_eq!(
+            rows.iter().filter(|row| !row.row_pieces.is_empty()).count(),
+            50
+        );
+        assert!(
+            rows[offset..offset + 50]
+                .iter()
+                .all(|row| row.row_pieces == [0; 8])
+        );
+    }
+    elapsed.sort_unstable();
+    let p95 = elapsed[elapsed.len() * 95 / 100];
+    println!(
+        "1,000 transfers, 50 requested rows, {} views, p95 {p95:?}",
+        elapsed.len()
+    );
+    assert!(
+        p95 < Duration::from_millis(200),
+        "Snapshot and row pieces p95 {p95:?}"
+    );
     Ok(())
 }

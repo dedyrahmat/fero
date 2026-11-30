@@ -53,6 +53,21 @@ enum SettingsForm {
     Rss,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum NetworkChoice {
+    Vpn,
+    Lan,
+}
+
+impl NetworkChoice {
+    fn field(self) -> (SettingsForm, usize) {
+        match self {
+            Self::Vpn => (SettingsForm::Route, 3),
+            Self::Lan => (SettingsForm::Lan, 0),
+        }
+    }
+}
+
 fn narrow_settings(window: &Window) -> bool {
     window.viewport_size().width < px(732.)
 }
@@ -150,6 +165,13 @@ impl Desktop {
         if !self.settings {
             self.show_settings(true, window, cx);
         }
+        if self.settings_section != Some(section) {
+            if section == SettingsSection::Network {
+                self.send(Command::InspectNetwork(true), cx);
+            } else {
+                self.close_network_choices(cx);
+            }
+        }
         self.settings_section = Some(section);
         self.settings_recent = section;
         self.settings_scroll.set_offset(Point::default());
@@ -159,12 +181,20 @@ impl Desktop {
 
     pub(super) fn back_from_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if narrow_settings(window) && self.settings_section.take().is_some() {
+            self.close_network_choices(cx);
             self.settings_scroll.set_offset(Point::default());
             window.focus(&self.focus);
             cx.notify();
         } else {
             self.show_settings(false, window, cx);
         }
+    }
+
+    pub(super) fn close_network_choices(&mut self, cx: &mut Context<Self>) {
+        self.network_choices_open = None;
+        self.network_interfaces = None;
+        let _ = self.commands.send(Command::InspectNetwork(false));
+        cx.notify();
     }
 
     fn settings_categories(&self, narrow: bool, palette: Palette, cx: &Context<Self>) -> Div {
@@ -990,7 +1020,7 @@ impl Desktop {
             Some(EditTarget::Network(route)) => *route,
             _ => NetworkRoute::from_settings(saved),
         };
-        let fields: Vec<_> = [2, 3, 0, 1]
+        let fields: Vec<_> = [2, 0, 1]
             .into_iter()
             .filter(|&i| route.shows_field(i))
             .collect();
@@ -1017,6 +1047,9 @@ impl Desktop {
                                 }
                             })))
                     })))
+                .when(route == NetworkRoute::Vpn, |el| el
+                    .child(self.settings_fields(form, &[3], 1, palette, window, cx))
+                    .child(self.network_choice(NetworkChoice::Vpn, palette, cx)))
                 .child(self.settings_fields(form, &fields, if window.viewport_size().width >= px(1110.) { fields.len() as u16 } else { 2 }, palette, window, cx))
                 .when(route == NetworkRoute::Vpn, |el| el.children(editor.map(|editor| self.vpn_dns_settings(editor, palette, window, cx))))
                 .when_some(self.management.network_problem.as_ref(), |el, error| el.child(quiet(error.clone(), palette).text_color(palette.danger)))
@@ -1024,6 +1057,151 @@ impl Desktop {
                     .child(quiet("Fero pauses transfers instead of falling back if the selected route becomes unavailable. Port 0 is automatic.", palette).max_w_full())
                     .child(self.settings_save(form, "Save route", palette, cx)))
                 .children(self.settings_form_error(form, palette)))
+    }
+
+    fn network_choice(&self, choice: NetworkChoice, palette: Palette, cx: &Context<Self>) -> Div {
+        let (form, index) = choice.field();
+        let Some(editor) = &self.settings_forms[form as usize] else {
+            return div();
+        };
+        let label = match choice {
+            NetworkChoice::Vpn => "Choose an interface…",
+            NetworkChoice::Lan => "Choose a LAN address…",
+        };
+        let control_id = match choice {
+            NetworkChoice::Vpn => "vpn-interfaces",
+            NetworkChoice::Lan => "lan-addresses",
+        };
+        let active = editor.fields[index].1.read(cx).text.trim();
+        let mut options = BTreeMap::<String, (&str, bool)>::new();
+        if let Some(Ok(interfaces)) = &self.network_interfaces {
+            for interface in interfaces {
+                let (key, name) = match choice {
+                    NetworkChoice::Vpn => (interface.id.as_str(), interface.name.as_str()),
+                    NetworkChoice::Lan => {
+                        if !interface.address.parse().is_ok_and(crate::web::is_lan_ip) {
+                            continue;
+                        }
+                        (interface.address.as_str(), interface.name.as_str())
+                    }
+                };
+                let (_, connected) = options.entry(key.to_owned()).or_insert((name, false));
+                *connected |= interface.connected;
+            }
+        }
+        let status = options.get(active).map(|(name, connected)| {
+            if *name == active {
+                if *connected {
+                    "Connected".into()
+                } else {
+                    "Disconnected".into()
+                }
+            } else {
+                format!(
+                    "{} · {}",
+                    name,
+                    if *connected {
+                        "Connected"
+                    } else {
+                        "Disconnected"
+                    }
+                )
+            }
+        });
+        let open = self.network_choices_open == Some(choice);
+        let controls = Palette {
+            interactive: palette.interactive && !editor.busy(),
+            ..palette
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        button(control_id, label, controls, open)
+                            .child(icon("alt-arrow-down", palette.quiet, 14.))
+                            .when(controls.interactive, |el| {
+                                el.on_click(cx.listener(move |view, _, _, cx| {
+                                    view.network_choices_open = (!open).then_some(choice);
+                                    cx.notify();
+                                }))
+                            }),
+                    )
+                    .when_some(status, |el, status| el.child(quiet(status, palette)))
+                    .when(
+                        !active.is_empty()
+                            && !options.contains_key(active)
+                            && matches!(self.network_interfaces, Some(Ok(_))),
+                        |el| el.child(quiet("Unavailable", palette).text_color(palette.danger)),
+                    ),
+            )
+            .when(open, |el| {
+                el.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .items_start()
+                        .when(options.is_empty(), |el| {
+                            el.child(quiet(
+                                match &self.network_interfaces {
+                                    Some(Ok(_)) => "No matching interfaces found",
+                                    Some(Err(_)) => {
+                                        "Couldn’t discover interfaces. Enter a value manually."
+                                    }
+                                    None => "Discovering interfaces…",
+                                },
+                                palette,
+                            ))
+                        })
+                        .children(options.into_iter().enumerate().map(
+                            move |(row, (value, (name, connected)))| {
+                                let label = if value == name {
+                                    format!(
+                                        "{value} · {}",
+                                        if connected {
+                                            "Connected"
+                                        } else {
+                                            "Disconnected"
+                                        }
+                                    )
+                                } else {
+                                    format!(
+                                        "{name} · {value} · {}",
+                                        if connected {
+                                            "Connected"
+                                        } else {
+                                            "Disconnected"
+                                        }
+                                    )
+                                };
+                                button((control_id, row), label, controls, false)
+                                    .when(active == value, |el| el.bg(palette.select))
+                                    .when(controls.interactive, |el| {
+                                        el.on_click(cx.listener(move |view, _, _, cx| {
+                                            if let Some(editor) = view.settings_forms[form as usize]
+                                                .as_mut()
+                                                .filter(|editor| !editor.busy())
+                                            {
+                                                editor.fields[index].1.update(cx, |field, cx| {
+                                                    field.set(value.clone(), cx)
+                                                });
+                                                editor.error = None;
+                                                view.network_choices_open = None;
+                                                cx.notify();
+                                            }
+                                        }))
+                                    })
+                            },
+                        )),
+                )
+            })
     }
 
     fn vpn_dns_settings(
@@ -1903,6 +2081,7 @@ impl Desktop {
                 .child(quiet(if self.web_running { "On" } else if enabled { "Stopped" } else { "Off" }, palette)
                     .when(self.web_running, |el| el.text_color(palette.accent_ink))))
             .child(self.settings_fields(form, &[0, 1], columns, palette, window, cx))
+            .child(self.network_choice(NetworkChoice::Lan, palette, cx))
             .child(self.settings_fields(form, &[2, 3], columns, palette, window, cx))
             .when_some(self.web_settings.as_ref().filter(|_| self.web_running), |el, settings| {
                 el.child(div().rounded(px(16.)).bg(palette.rail).p_4().flex().flex_col().gap_1()

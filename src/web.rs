@@ -39,14 +39,17 @@ pub struct WebSettings {
     pub private_key: PathBuf,
 }
 
+pub fn is_lan_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => ip.is_private() || ip.is_link_local() || ip.is_loopback(),
+        IpAddr::V6(ip) => ip.is_unique_local() || ip.is_loopback(),
+    }
+}
+
 impl WebSettings {
     fn tls(&self) -> Result<Arc<ServerConfig>> {
-        let lan = match self.address.ip() {
-            IpAddr::V4(ip) => ip.is_private() || ip.is_link_local() || ip.is_loopback(),
-            IpAddr::V6(ip) => ip.is_unique_local() || ip.is_loopback(),
-        };
         ensure!(
-            lan && self.address.port() != 0,
+            is_lan_ip(self.address.ip()) && self.address.port() != 0,
             "Enter a private LAN IP address and port"
         );
         let mut certificate =
@@ -684,6 +687,7 @@ fn lan_page_renders_library_rates_and_connected_swarm_counts() {
         has_metadata: true,
         downloaded: 4096,
         uploaded: 0,
+        row_pieces: Vec::new(),
     };
     let html = page(
         vec![row(1, 1024, 1024, 2, 3, 9), row(2, 2048, 3072, 1, 1, 4)],

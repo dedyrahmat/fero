@@ -58,6 +58,7 @@ enum Command {
     CheckMigrationDestination(u64, usize, PathBuf),
     ImportMigration(Vec<(usize, PathBuf)>),
     Prepare(u64, Source),
+    CheckDestinationSpace(u64, PathBuf),
     CancelPreview,
     Add {
         revision: u64,
@@ -77,6 +78,7 @@ enum Command {
     FilePriority(i64, u32, u8),
     Manage(ManagementEdit),
     InspectFiles(Option<i64>),
+    InspectRows(Vec<i64>),
     InspectLive(Option<LiveInspector>),
     SavePreferences(Preferences),
     SaveDefaultFolder(Option<PathBuf>),
@@ -85,6 +87,7 @@ enum Command {
     RemoveFeed(String),
     ClearSchedule,
     LoadUi,
+    InspectNetwork(bool),
     SetStartAtLogin(bool),
     SetWebEnabled(bool),
     WebAction(web::WebAction, web::Reply),
@@ -112,7 +115,7 @@ enum LiveInspector {
 enum LiveDetails {
     Overview(i64, Option<PieceMap>, Option<&'static str>),
     Peers(i64, Result<Vec<Peer>, String>),
-    Trackers(i64, Result<Vec<Tracker>, String>),
+    Trackers(i64, Result<Vec<Tracker>, String>, Option<String>),
 }
 
 enum Event {
@@ -124,9 +127,11 @@ enum Event {
     ManagementSaved(Result<(), String>),
     FeedPreview(gpui::EntityId, Result<Vec<FeedDecision>, String>),
     StartAtLogin(bool),
+    NetworkInterfaces(Result<Vec<fero::NetworkInterface>, String>),
     WebState(Option<web::WebSettings>, bool),
     WebPassword(Option<String>),
     Prepared(u64, Result<Vec<TorrentFile>, String>),
+    DestinationSpace(u64, Result<u64, String>),
     Added(u64, Result<i64, String>),
     Preferences(Preferences),
     DefaultFolder(Result<Option<PathBuf>, String>),
@@ -204,6 +209,7 @@ fn worker(
     publish_web(&web);
     let mut last_checkpoint = Instant::now();
     let mut next_open_scan = Instant::now();
+    let mut network_inspection = None;
     let mut next_web_retry = Instant::now() + Duration::from_secs(15);
     let open_directory = data_dir.join("open-requests");
     let mut rss = rss_worker::RssWorker::new();
@@ -212,6 +218,7 @@ fn worker(
     let mut migration: Option<fero::MigrationPreview> = None;
     let mut fetching: Option<(u64, String, Instant)> = None;
     let mut inspect_files = None;
+    let mut inspect_rows = Vec::new();
     let mut inspect_live = None;
     loop {
         let result = match commands.recv_timeout(Duration::from_millis(500)) {
@@ -252,6 +259,12 @@ fn worker(
                 let _ = events.send(Event::MigrationImported(
                     result.map_err(|error| format!("{error:#}")),
                 ));
+                Ok(())
+            }
+            Ok(Command::CheckDestinationSpace(revision, path)) => {
+                let result =
+                    fero::available_download_space(&path).map_err(|err| format!("{err:#}"));
+                let _ = events.send(Event::DestinationSpace(revision, result));
                 Ok(())
             }
             Ok(Command::Prepare(revision, source)) => {
@@ -351,6 +364,10 @@ fn worker(
                 inspect_files = id;
                 Ok(())
             }
+            Ok(Command::InspectRows(ids)) => {
+                inspect_rows = ids;
+                Ok(())
+            }
             Ok(Command::InspectLive(target)) => {
                 inspect_live = target;
                 Ok(())
@@ -393,6 +410,10 @@ fn worker(
             }
             Ok(Command::RemoveFeed(url)) => library.remove_subscription(&url),
             Ok(Command::ClearSchedule) => library.set_bandwidth_schedule(None),
+            Ok(Command::InspectNetwork(enabled)) => {
+                network_inspection = enabled.then(Instant::now);
+                Ok(())
+            }
             Ok(Command::LoadUi) => {
                 let _ = events.send(Event::Preferences(preferences.clone()));
                 publish_web(&web);
@@ -494,6 +515,11 @@ fn worker(
             }
             next_open_scan = Instant::now() + Duration::from_secs(1);
         }
+        if network_inspection.is_some_and(|deadline| Instant::now() >= deadline) {
+            let interfaces = fero::network_interfaces().map_err(|err| format!("{err:#}"));
+            let _ = events.send(Event::NetworkInterfaces(interfaces));
+            network_inspection = Some(Instant::now() + Duration::from_secs(3));
+        }
         if Instant::now() >= next_web_retry {
             // At login the selected LAN address may arrive after the app starts.
             if let Some(db) = &settings_db
@@ -504,7 +530,10 @@ fn worker(
             next_web_retry = Instant::now() + Duration::from_secs(15);
         }
         rss.tick(&mut library, &preferences, events);
-        let transfers = library.snapshot()?;
+        let mut transfers = library.snapshot()?;
+        if !inspect_rows.is_empty() {
+            library.refresh_row_pieces(&mut transfers, &inspect_rows)?;
+        }
         let details = match inspect_live {
             Some(LiveInspector::Overview(id)) => {
                 transfers.iter().find(|row| row.id == id).map(|row| {
@@ -532,6 +561,7 @@ fn worker(
                 Some(LiveDetails::Trackers(
                     id,
                     library.trackers(id).map_err(|error| format!("{error:#}")),
+                    library.dht_status(id).ok(),
                 ))
             }
             _ => None,
@@ -858,7 +888,9 @@ fn run() -> Result<()> {
                 let commands = &cx.global::<Ui>().commands;
                 let _ = commands.send(Command::CancelPreview);
                 let _ = commands.send(Command::InspectFiles(None));
+                let _ = commands.send(Command::InspectRows(Vec::new()));
                 let _ = commands.send(Command::InspectLive(None));
+                let _ = commands.send(Command::InspectNetwork(false));
             }
         })
         .detach();

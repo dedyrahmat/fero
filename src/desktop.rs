@@ -317,6 +317,9 @@ struct Draft {
     requested_magnet: Option<String>,
     previewing: bool,
     preview_started: Instant,
+    space_revision: u64,
+    space_destination: Option<PathBuf>,
+    available_space: Option<Result<u64, String>>,
     submitting: bool,
     files: Vec<TorrentFile>,
     collapsed_folders: HashSet<PathBuf>,
@@ -359,6 +362,7 @@ pub struct Desktop {
     previous_focus: Option<FocusHandle>,
     list_scroll: ScrollHandle,
     virtual_list: ListState,
+    inspected_rows: Vec<i64>,
     narrow_scroll: ScrollHandle,
     draft: Option<Draft>,
     open_queue: VecDeque<Source>,
@@ -375,6 +379,8 @@ pub struct Desktop {
     starts_at_login: Option<bool>,
     web_settings: Option<crate::web::WebSettings>,
     web_running: bool,
+    network_interfaces: Option<Result<Vec<fero::NetworkInterface>, String>>,
+    network_choices_open: Option<settings::NetworkChoice>,
     web_password: Option<String>,
     migration: Option<fero::MigrationPreview>,
     migration_destinations: HashMap<usize, Entity<TextField>>,
@@ -456,7 +462,11 @@ impl Desktop {
             }
         })
         .detach();
-        cx.observe(&destination, |_, _, cx| cx.notify()).detach();
+        cx.observe(&destination, |view, _, cx| {
+            view.check_destination_space(cx);
+            cx.notify();
+        })
+        .detach();
         cx.observe(&default_folder_field, |_, _, cx| cx.notify())
             .detach();
         cx.observe(&file_search, |view, _, cx| {
@@ -551,6 +561,7 @@ impl Desktop {
             previous_focus: None,
             list_scroll: ScrollHandle::new(),
             virtual_list: ListState::new(0, ListAlignment::Top, px(250.)),
+            inspected_rows: Vec::new(),
             narrow_scroll: ScrollHandle::new(),
             preferences: Preferences::default(),
             settings: false,
@@ -565,6 +576,8 @@ impl Desktop {
             starts_at_login: None,
             web_settings: None,
             web_running: false,
+            network_interfaces: None,
+            network_choices_open: None,
             web_password: None,
             migration: None,
             migration_destinations: HashMap::new(),
@@ -639,6 +652,9 @@ impl Desktop {
             requested_magnet: None,
             previewing: false,
             preview_started: Instant::now(),
+            space_revision: 0,
+            space_destination: None,
+            available_space: None,
             submitting: false,
             files: Vec::new(),
             collapsed_folders: HashSet::new(),
@@ -654,6 +670,7 @@ impl Desktop {
         self.magnet.update(cx, |field, cx| field.set(text, cx));
         let path = self.preferences.download_folder();
         self.set_destination(path.as_deref(), cx);
+        self.check_destination_space(cx);
         self.clear_file_search(cx);
         if let Some(Source::File(path)) = source {
             self.set_file(path);
@@ -762,6 +779,7 @@ impl Desktop {
                 }
             },
             Event::StartAtLogin(enabled) => self.starts_at_login = Some(enabled),
+            Event::NetworkInterfaces(result) => self.network_interfaces = Some(result),
             Event::WebState(settings, running) => {
                 self.web_settings = settings;
                 self.web_running = running;
@@ -825,6 +843,15 @@ impl Desktop {
                 }
             }
             Event::Error(error) => self.error = Some(error),
+            Event::DestinationSpace(revision, result) => {
+                let entered = self.entered_destination(cx);
+                if let Some(draft) = &mut self.draft
+                    && draft.space_revision == revision
+                    && draft.space_destination == entered
+                {
+                    draft.available_space = Some(result);
+                }
+            }
             Event::Prepared(revision, result) => {
                 if let Some(draft) = &mut self.draft
                     && draft.revision == revision
@@ -1401,6 +1428,21 @@ impl Desktop {
         self.destination.update(cx, |field, cx| field.set(text, cx));
     }
 
+    fn check_destination_space(&mut self, cx: &mut Context<Self>) {
+        let entered = self.entered_destination(cx);
+        let Some(draft) = &mut self.draft else { return };
+        if draft.space_destination == entered {
+            return;
+        }
+        self.revision += 1;
+        draft.space_revision = self.revision;
+        draft.space_destination = entered.clone();
+        draft.available_space = None;
+        if let Some(path) = entered {
+            self.send(Command::CheckDestinationSpace(self.revision, path), cx);
+        }
+    }
+
     fn entered_destination(&self, cx: &Context<Self>) -> Option<PathBuf> {
         absolute_folder(&self.destination.read(cx).text)
     }
@@ -1451,6 +1493,9 @@ impl Desktop {
             return;
         }
         self.settings = open;
+        if !open {
+            self.close_network_choices(cx);
+        }
         self.sort_open = false;
         self.sync_inspector();
         if open {
@@ -2600,6 +2645,11 @@ impl Desktop {
                 .when_some(stalled, |el, reason| el.child(quiet(reason, palette)))
                 .when_some(pieces, |el, map| {
                     el.child(download_pieces(map, panel_width, palette))
+                        .child(detail(
+                            "Swarm availability",
+                            swarm_availability(map),
+                            palette,
+                        ))
                 })
                 .when_some(self.download_history.get(&id), |el, history| {
                     el.child(download_chart(history, palette))
@@ -2885,7 +2935,20 @@ impl Desktop {
             .flex()
             .flex_col()
             .gap_1()
-            .child(quiet(format!("{} connected", peers.len()), palette).text_xs())
+            .child(
+                quiet(
+                    format!(
+                        "{} connected · {} encrypted",
+                        peers.len(),
+                        peers
+                            .iter()
+                            .filter(|peer| matches!(peer.encryption.as_str(), "Encrypted" | "TLS"))
+                            .count()
+                    ),
+                    palette,
+                )
+                .text_xs(),
+            )
             .when(columns, |el| {
                 el.child(
                     div()
@@ -2897,6 +2960,7 @@ impl Desktop {
                         .child(cell("ADDRESS".into(), false))
                         .child(cell("CLIENT".into(), false))
                         .child(cell("FLAGS".into(), true))
+                        .child(cell("LINK · PROGRESS".into(), false))
                         .child(rates("DOWN".into(), "UP".into())),
                 )
             })
@@ -2953,6 +3017,24 @@ impl Desktop {
                                 ),
                         )
                     })
+                    .when(columns, |el| el.justify_between())
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .flex_wrap()
+                            .gap_1()
+                            .child(quiet(peer.encryption.clone(), palette).text_xs())
+                            .when(peer.progress_ppm >= 0, |el| {
+                                el.child(
+                                    quiet(
+                                        format!("{:.0}%", f64::from(peer.progress_ppm) / 10_000.),
+                                        palette,
+                                    )
+                                    .text_xs(),
+                                )
+                            }),
+                    )
                     .child(rates(
                         if columns {
                             rate(peer.download_rate.into())
@@ -2986,10 +3068,10 @@ impl Desktop {
         cx: &Context<Self>,
     ) -> Div {
         let id = row.id;
-        let trackers = match &self.live_details {
-            Some(LiveDetails::Trackers(transfer_id, result)) if *transfer_id == id => {
+        let (trackers, dht) = match &self.live_details {
+            Some(LiveDetails::Trackers(transfer_id, result, dht)) if *transfer_id == id => {
                 match result {
-                    Ok(trackers) => trackers,
+                    Ok(trackers) => (trackers, dht.as_deref()),
                     Err(error) => return quiet(error.clone(), palette),
                 }
             }
@@ -3045,6 +3127,13 @@ impl Desktop {
                 )
                 .text_xs(),
             )
+            .when_some(dht, |el, status| {
+                el.child(field_box(palette).rounded(px(12.)).child(detail(
+                    "DHT",
+                    status.to_owned(),
+                    palette,
+                )))
+            })
             .when(!trackers.is_empty(), |el| {
                 el.child(
                     field_box(palette).rounded(px(14.)).p_1().children(
@@ -3090,6 +3179,18 @@ impl Desktop {
                                                     .child(tracker.status.clone()),
                                             ),
                                     )
+                                    .when(tracker.next_announce_secs >= 0, |el| {
+                                        el.child(
+                                            quiet(
+                                                format!(
+                                                    "Next announce in {}",
+                                                    eta_time(tracker.next_announce_secs as u64)
+                                                ),
+                                                palette,
+                                            )
+                                            .text_xs(),
+                                        )
+                                    })
                                     .when(!tracker.error.is_empty(), |el| {
                                         el.child(
                                             div()
@@ -3696,6 +3797,24 @@ impl Desktop {
                             ),
                     ),
             )
+            .when_some(draft.available_space.as_ref(), |el, space| {
+                let selected = if reviewing { format!("{} selected", quantity(picked_bytes)) } else { "Download size unknown".into() };
+                let (available, insufficient) = match space {
+                    Ok(bytes) => (
+                        quantity(i64::try_from(*bytes).unwrap_or(i64::MAX)),
+                        reviewing && (picked_bytes.max(0) as u64) > *bytes,
+                    ),
+                    Err(_) => ("Unavailable".into(), false),
+                };
+                el.child(
+                    field_box(palette).flex().flex_col().gap_1()
+                        .child(quiet(format!("{selected} · {available} available"), palette))
+                        .when(insufficient, |el| el.child(
+                            quiet("This selection may exceed the available space. Existing files can reduce what’s needed.", palette)
+                                .text_color(palette.danger),
+                        )),
+                )
+            })
             .when_some(draft.error.as_ref(), |el, error| {
                 el.child(
                     field_box(palette)
@@ -4287,6 +4406,32 @@ impl Render for Desktop {
         let collapsed = self.preferences.collapsed;
         let wrapped = narrow && !collapsed;
         let scroll_workspace = wrapped && !self.settings;
+        let inspected_rows = if self.settings {
+            Vec::new()
+        } else {
+            let rows = self.visible_rows();
+            let start = if rows.len() > VIRTUAL_ROW_THRESHOLD {
+                self.virtual_list
+                    .logical_scroll_top()
+                    .item_ix
+                    .saturating_sub(2)
+            } else {
+                0
+            };
+            // Include rows on both sides of the viewport to cover scrolling and resize.
+            let count = (f32::from(viewport.height) / 28.).ceil() as usize + 12;
+            rows.into_iter()
+                .skip(start)
+                .take(count.max(VIRTUAL_ROW_THRESHOLD))
+                .map(|row| row.id)
+                .collect()
+        };
+        if inspected_rows != self.inspected_rows {
+            let _ = self
+                .commands
+                .send(Command::InspectRows(inspected_rows.clone()));
+            self.inspected_rows = inspected_rows;
+        }
         let rows = self.visible_rows();
         let row = self.inspected_row(&rows);
         let show_inspector = self.inspector_open
@@ -4936,7 +5081,11 @@ fn progress(row: &Transfer, height: f32, palette: Palette, segmented: bool) -> P
         value: row.progress,
         track: palette.track,
         animate: palette.motion,
-        segmented,
+        pieces: if segmented {
+            row.row_pieces.clone()
+        } else {
+            Vec::new()
+        },
         fill: match row.state.as_str() {
             "Seeding" => palette.seed,
             "Downloading" => palette.download,
@@ -5139,6 +5288,25 @@ fn rate_plot(rates: Vec<i64>, color: Rgba, palette: Palette) -> gpui::Canvas<()>
     .border_color(palette.line)
 }
 
+fn swarm_availability(map: &PieceMap) -> String {
+    if map.available_copies_milli < 0 {
+        "Unavailable while seeding".into()
+    } else {
+        format!(
+            "{:.2} distributed copies",
+            map.available_copies_milli as f64 / 1000.
+        )
+    }
+}
+
+fn eta_time(seconds: u64) -> String {
+    match seconds {
+        0..=59 => format!("{seconds}s"),
+        60..=3599 => format!("{}m {}s", seconds / 60, seconds % 60),
+        _ => format!("{}h {}m", seconds / 3600, (seconds % 3600) / 60),
+    }
+}
+
 fn state_color(state: &str, palette: Palette) -> Rgba {
     match state {
         "Seeding" => palette.seed,
@@ -5176,14 +5344,10 @@ pub(crate) fn rate(bytes: i64) -> String {
 pub(crate) fn row_rate(row: &Transfer) -> (Option<(&'static str, i64)>, Option<String>) {
     if row.download_rate > 0 && !row.paused && row.remaining > 0 {
         let seconds = (row.remaining - 1) / i64::from(row.download_rate) + 1;
-        let eta = if seconds >= 3600 {
-            format!("{}h {}m", seconds / 3600, seconds / 60 % 60)
-        } else if seconds >= 60 {
-            format!("{}m {}s", seconds / 60, seconds % 60)
-        } else {
-            format!("{seconds}s")
-        };
-        (Some(("arrow-down", row.download_rate.into())), Some(eta))
+        (
+            Some(("arrow-down", row.download_rate.into())),
+            Some(eta_time(seconds as u64)),
+        )
     } else if row.upload_rate > 0 && !row.paused {
         (Some(("arrow-up", row.upload_rate.into())), None)
     } else {
@@ -5338,6 +5502,7 @@ mod tests {
         let trackers = [fero::Tracker {
             url: "http://127.0.0.1/announce".into(),
             tier: 0,
+            next_announce_secs: -1,
             status: "Error".into(),
             error: "Connection refused".into(),
         }];
@@ -5385,6 +5550,7 @@ mod tests {
             has_metadata: true,
             downloaded: 100,
             uploaded: 0,
+            row_pieces: Vec::new(),
         }
     }
 

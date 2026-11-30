@@ -110,7 +110,7 @@ pub(super) struct ProgressTrack {
     pub fill: Rgba,
     pub track: Rgba,
     pub animate: bool,
-    pub segmented: bool,
+    pub pieces: Vec<u8>,
 }
 
 impl IntoElement for ProgressTrack {
@@ -166,6 +166,36 @@ impl Element for ProgressTrack {
         window: &mut Window,
         _: &mut App,
     ) {
+        if !self.pieces.is_empty() {
+            let segments = (f32::from(bounds.size.width) / 5.).floor() as usize;
+            let segments = segments.clamp(1, self.pieces.len());
+            let gap = if segments > 1 { px(2.) } else { px(0.) };
+            let step = (bounds.size.width + gap) / segments as f32;
+            let mixed = Rgba {
+                a: self.fill.a * 0.45,
+                ..self.fill
+            };
+            for index in 0..segments {
+                let from = index * self.pieces.len() / segments;
+                let to = (index + 1) * self.pieces.len() / segments;
+                let pieces = &self.pieces[from..to];
+                let color = if pieces.iter().all(|cell| *cell == 2) {
+                    self.fill
+                } else if pieces.iter().any(|cell| *cell != 0) {
+                    mixed
+                } else {
+                    self.track
+                };
+                let mut segment = bounds;
+                segment.origin.x += step * index as f32;
+                segment.size.width = step - gap;
+                window.paint_quad(fill(segment, self.track).corner_radii(px(1.5)));
+                if color != self.track {
+                    window.paint_quad(fill(segment, color).corner_radii(px(1.5)));
+                }
+            }
+            return;
+        }
         let target = if self.value.is_finite() {
             self.value.clamp(0., 1.)
         } else {
@@ -189,31 +219,14 @@ impl Element for ProgressTrack {
                 }
                 (motion.value(now), motion)
             });
-        let segments = if self.segmented {
-            (f32::from(bounds.size.width) / 5.).floor().clamp(1., 32.) as usize
-        } else {
-            1
-        };
-        let gap = if segments > 1 { px(2.) } else { px(0.) };
-        let step = (bounds.size.width + gap) / segments as f32;
-        let filled = value * segments as f32;
-        for index in 0..segments {
-            let mut segment = bounds.clone();
-            segment.origin.x += step * index as f32;
-            segment.size.width = step - gap;
-            let radius = if self.segmented {
-                px(1.5)
-            } else {
-                self.height / 2.
-            };
-            let fraction = (filled - index as f32).clamp(0., 1.);
-            if fraction < 1. {
-                window.paint_quad(fill(segment.clone(), self.track).corner_radii(radius));
-            }
-            if fraction > 0. {
-                segment.size.width *= fraction;
-                window.paint_quad(fill(segment, self.fill).corner_radii(radius));
-            }
+        let radius = self.height / 2.;
+        if value < 1. {
+            window.paint_quad(fill(bounds, self.track).corner_radii(radius));
+        }
+        if value > 0. {
+            let mut filled = bounds;
+            filled.size.width *= value;
+            window.paint_quad(fill(filled, self.fill).corner_radii(radius));
         }
     }
 }

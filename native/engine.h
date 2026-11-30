@@ -5,12 +5,15 @@
 #include <chrono>
 #include <future>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
 namespace fero {
 struct Transfer;
 struct PieceMap;
+struct PieceStrip;
+struct NetworkInterface;
 struct Peer;
 struct Tracker;
 struct TorrentFile;
@@ -27,6 +30,8 @@ private:
     std::future<std::pair<std::string, std::vector<char>>> response_;
     std::chrono::steady_clock::time_point started_;
 };
+rust::Vec<NetworkInterface> network_interfaces();
+uint64_t available_space(rust::Str path);
 rust::Vec<TorrentFile> inspect_torrent(rust::Slice<const uint8_t> source);
 TorrentHashes torrent_hashes(rust::Slice<const uint8_t> source, bool magnet);
 
@@ -41,8 +46,10 @@ public:
     void fetch_metadata(rust::Str magnet, rust::Str destination);
     rust::Vec<TorrentFile> metadata() const;
     rust::Vec<TorrentFile> files(int64_t id) const;
+    rust::Vec<PieceStrip> row_pieces(rust::Slice<const int64_t> ids) const;
     PieceMap pieces(int64_t id) const;
     rust::Vec<Peer> peers(int64_t id) const;
+    rust::String dht_status(int64_t id) const;
     rust::Vec<Tracker> trackers(int64_t id) const;
     void reannounce(int64_t id);
     void force_recheck(int64_t id);
@@ -64,7 +71,10 @@ public:
     void connect_local(int64_t id, uint16_t port);
 
 private:
+    void pop_alerts(std::vector<libtorrent::alert*>& alerts);
+
     libtorrent::session session_;
+    std::set<libtorrent::torrent_handle> full_disks_;
     bool proxy_;
     std::map<int64_t, libtorrent::torrent_handle> torrents_;
 };

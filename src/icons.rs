@@ -4,15 +4,14 @@ use std::borrow::Cow;
 pub struct Icons;
 
 pub const BRAND: &str = "brand/fero.svg";
-pub const BRAND_SVG: &str =
-    include_str!("../design/brand/svg/magnet/colors/fero-magnet-harbor-current.svg");
+pub const BRAND_SVG: &str = include_str!("../design/brand/fero-mark.svg");
 
 macro_rules! solar_icons {
     ($($name:literal),+ $(,)?) => {
         impl AssetSource for Icons {
             fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
                 let bytes: &[u8] = match path {
-                    BRAND => include_bytes!("../design/brand/fero-mark.svg"),
+                    BRAND => BRAND_SVG.as_bytes(),
                     $($name => include_bytes!(concat!("../design/icons/", $name, ".svg")),)+
                     _ => return Ok(None),
                 };
