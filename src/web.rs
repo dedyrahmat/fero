@@ -453,7 +453,7 @@ fn page(
     hostname: &str,
 ) -> String {
     use crate::about;
-    use crate::desktop::{quantity, rate, row_rate};
+    use crate::desktop::{quantity, rate, row_rate, traffic_rates};
     use std::fmt::Write;
     let palette = match preferences.accent {
         Accent::Signal => "signal",
@@ -461,6 +461,7 @@ fn page(
         Accent::Flare => "flare",
         Accent::Iris => "iris",
     };
+    let [download, upload] = traffic_rates(&rows);
     let mut page = include_str!("web_page.html")
         .replace("FERO_PALETTE", palette)
         .replace(
@@ -472,6 +473,8 @@ fn page(
             },
         )
         .replace("<!-- FERO_BRAND -->", BRAND_SVG)
+        .replace("<!-- FERO_DOWNLOAD_RATE -->", &rate(download))
+        .replace("<!-- FERO_UPLOAD_RATE -->", &rate(upload))
         .replace("<!-- FERO_ADDRESS -->", &escape(hostname));
     let folder = preferences.download_folder();
     let home = dirs::home_dir();
@@ -557,12 +560,16 @@ fn page(
             page,
             "<article class='{state}'><div><h3>{name}</h3>\
              <progress aria-label='Progress for {name}' max='100' value='{progress:.1}'></progress>\
-             <p class='transfer-meta'><strong>{}</strong> <span>{}</span></p></div>\
+             <p class='transfer-meta'><strong>{}</strong> <span>{}</span></p>\
+             <p class='transfer-swarm'><span>Seeds {}</span><span>Peers {} of {}</span></p></div>\
              <form action='/{action}' method='post'><input type='hidden' name='id' value='{}'>\
              <button class='transfer-action' data-pending='{pending}' aria-label='{label} {name}' title='{label}'>\
              <span aria-hidden='true'>{symbol}</span></button></form></article>",
             escape(&row.state),
             escape(&metadata),
+            row.seeds,
+            row.peers,
+            row.known_peers,
             row.id,
             name = escape(&row.name),
         );
@@ -607,4 +614,40 @@ fn lan_page_includes_about_and_license_notices() {
             escape(text)
         )));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn lan_page_renders_library_rates_and_connected_swarm_counts() {
+    let row = |id, download_rate, upload_rate, seeds, peers, known_peers| Transfer {
+        id,
+        name: format!("Fixture {id}"),
+        progress: 0.5,
+        download_rate,
+        upload_rate,
+        size: 8192,
+        wanted: 8192,
+        remaining: 4096,
+        peers,
+        known_peers,
+        seeds,
+        destination: String::new(),
+        state: "Downloading".into(),
+        error: String::new(),
+        paused: false,
+        finished: false,
+        has_metadata: true,
+        downloaded: 4096,
+        uploaded: 0,
+    };
+    let html = page(
+        vec![row(1, 1024, 1024, 2, 3, 9), row(2, 2048, 3072, 1, 1, 4)],
+        &crate::preferences::Preferences::default(),
+        "127.0.0.1:8443",
+    );
+    assert!(html.contains("↓ </span>3.0 KiB/s"));
+    assert!(html.contains("↑ </span>4.0 KiB/s"));
+    assert!(html.contains("<span>Seeds 2</span><span>Peers 3 of 9</span>"));
+    assert!(html.contains("<span>Seeds 1</span><span>Peers 1 of 4</span>"));
+    assert!(html.contains("href=\"/\">Refresh</a>"));
 }

@@ -10,7 +10,7 @@ mod management;
 mod motion;
 mod settings;
 
-use fero::{Management, PieceMap, Source, TorrentFile, Transfer};
+use fero::{Management, PieceMap, Source, TorrentFile, Transfer, TransferOptions};
 use gpui::{
     Bounds, Context, Div, ElementId, Entity, ExternalPaths, FocusHandle, Font, FontFeatures,
     FontWeight, ListAlignment, ListOffset, ListState, MouseButton, PathBuilder, Pixels, Point,
@@ -23,7 +23,7 @@ use settings::SettingsSection;
 use std::{
     borrow::Cow,
     cmp::Reverse,
-    collections::{BTreeSet, HashMap, HashSet, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
     rc::Rc,
     sync::{
@@ -138,7 +138,7 @@ impl Palette {
     }
 }
 
-const FILTERS: [&str; 9] = [
+const FILTERS: [&str; 10] = [
     "All transfers",
     "Downloading",
     "Seeding",
@@ -148,6 +148,7 @@ const FILTERS: [&str; 9] = [
     "Error",
     "Queued",
     "Ratio reached",
+    "Completed",
 ];
 const BODY_FONT: &str = "Fero Onest";
 const HEADING_FONT: &str = "Fero Bricolage";
@@ -163,6 +164,7 @@ const FILTER_ICONS: [&str; FILTERS.len()] = [
     "danger-circle",
     "clock-circle",
     "stop",
+    "check",
 ];
 const FILTER_LABELS: [&str; FILTERS.len()] = [
     "All",
@@ -174,16 +176,87 @@ const FILTER_LABELS: [&str; FILTERS.len()] = [
     "Errors",
     "Queued",
     "Goal reached",
+    "Completed",
 ];
-const FILTER_ORDER: [usize; FILTERS.len()] = [0, 1, 2, 4, 3, 6, 5, 7, 8];
+const COMPLETED_FILTER: usize = FILTERS.len() - 1;
+const FILTER_ORDER: [usize; FILTERS.len()] = [0, 1, 2, 4, 3, 6, COMPLETED_FILTER, 5, 7, 8];
 const FILE_PAGE_SIZE: usize = 80;
 const VIRTUAL_ROW_THRESHOLD: usize = 40;
-const RATE_SAMPLES: usize = 16;
+const RATE_INTERVAL: Duration = Duration::from_secs(4);
+const RATE_WINDOW: Duration = Duration::from_secs(60);
+const RATE_SAMPLES: usize = (RATE_WINDOW.as_secs() / RATE_INTERVAL.as_secs()) as usize + 1;
 const CARD_RADIUS: f32 = 24.;
 
 const ROW_STATE_WIDTH: f32 = 126.;
 const ROW_PROGRESS_WIDTH: f32 = 136.;
 const ROW_RATE_WIDTH: f32 = 96.;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LabelKind {
+    Category,
+    Tag,
+}
+
+impl LabelKind {
+    fn names(self, options: &TransferOptions) -> impl Iterator<Item = &str> {
+        let value = match self {
+            Self::Category => &options.category,
+            Self::Tag => &options.tags,
+        };
+        value
+            .split(move |character| self == Self::Tag && character == ',')
+            .map(str::trim)
+    }
+
+    fn matches(self, options: Option<&TransferOptions>, key: &str) -> bool {
+        options.is_some_and(|options| self.names(options).any(|name| name.to_lowercase() == key))
+    }
+
+    fn counts<'a>(
+        self,
+        options: impl Iterator<Item = &'a TransferOptions>,
+    ) -> impl Iterator<Item = (String, &'a str, usize)> {
+        let mut counts = BTreeMap::new();
+        for (index, options) in options.enumerate() {
+            for name in self.names(options).filter(|name| !name.is_empty()) {
+                let (_, count, last_transfer) =
+                    counts.entry(name.to_lowercase()).or_insert((name, 0, None));
+                if *last_transfer != Some(index) {
+                    *count += 1;
+                    *last_transfer = Some(index);
+                }
+            }
+        }
+        counts
+            .into_iter()
+            .map(|(key, (label, count, _))| (key, label, count))
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum LibraryFilter {
+    Status(usize),
+    Label(LabelKind, String),
+}
+
+impl LibraryFilter {
+    const ALL: Self = Self::Status(0);
+
+    fn matches_status(index: usize, row: &Transfer) -> bool {
+        match index {
+            0 => true,
+            COMPLETED_FILTER => row.finished,
+            _ => row.state == FILTERS[index],
+        }
+    }
+
+    fn matches(&self, row: &Transfer, options: Option<&TransferOptions>) -> bool {
+        match self {
+            Self::Status(index) => Self::matches_status(*index, row),
+            Self::Label(kind, key) => kind.matches(options, key),
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SortBy {
@@ -245,6 +318,7 @@ struct Draft {
     previewing: bool,
     submitting: bool,
     files: Vec<TorrentFile>,
+    collapsed_folders: HashSet<PathBuf>,
     skipped: BTreeSet<u32>,
     reviewed: Option<u32>,
     file_limit: usize,
@@ -259,12 +333,12 @@ pub struct Desktop {
     editor: Option<Editor>,
     selecting: bool,
     bulk_selection: HashSet<i64>,
-    download_history: HashMap<i64, VecDeque<i32>>,
+    download_history: HashMap<i64, VecDeque<(Instant, i32)>>,
     traffic_history: [VecDeque<i64>; 2],
     traffic_open: bool,
     last_rate_sample: Option<Instant>,
     selected: Option<i64>,
-    filter: usize,
+    filter: LibraryFilter,
     sort: SortBy,
     sort_open: bool,
     file_priority_open: Option<(i64, u32)>,
@@ -305,6 +379,8 @@ pub struct Desktop {
     migration_destinations: HashMap<usize, Entity<TextField>>,
     migration_selected: HashSet<usize>,
     migration_invalid: HashSet<usize>,
+    migration_problems_only: bool,
+    migration_list: ListState,
     migration_importing: bool,
     migration_picker: Option<(usize, Entity<TextField>)>,
     inspector_tab: InspectorTab,
@@ -464,7 +540,7 @@ impl Desktop {
             traffic_open: false,
             last_rate_sample: None,
             selected: None,
-            filter: 0,
+            filter: LibraryFilter::ALL,
             sort: SortBy::Recent,
             sort_open: false,
             file_priority_open: None,
@@ -491,6 +567,8 @@ impl Desktop {
             migration_destinations: HashMap::new(),
             migration_selected: HashSet::new(),
             migration_invalid: HashSet::new(),
+            migration_problems_only: false,
+            migration_list: ListState::new(0, ListAlignment::Top, px(0.)),
             migration_importing: false,
             migration_picker: None,
             inspector_tab: InspectorTab::Overview,
@@ -522,6 +600,7 @@ impl Desktop {
             draft.requested_magnet = None;
             draft.previewing = false;
             draft.files.clear();
+            draft.collapsed_folders.clear();
             draft.skipped.clear();
             draft.reviewed = None;
             draft.error = None;
@@ -556,6 +635,7 @@ impl Desktop {
             previewing: false,
             submitting: false,
             files: Vec::new(),
+            collapsed_folders: HashSet::new(),
             skipped: BTreeSet::new(),
             reviewed: None,
             file_limit: FILE_PAGE_SIZE,
@@ -680,18 +760,9 @@ impl Desktop {
             Event::MigrationPreview(result) => match result {
                 Ok(preview) => {
                     self.migration_invalid.clear();
-                    self.migration_destinations = preview
-                        .items
-                        .iter()
-                        .enumerate()
-                        .map(|(index, item)| {
-                            let field = cx.new(|cx| TextField::new("Save folder", false, cx));
-                            field.update(cx, |field, cx| {
-                                field.set(item.destination.to_string_lossy().into_owned(), cx)
-                            });
-                            (index, field)
-                        })
-                        .collect();
+                    self.migration_destinations.clear();
+                    self.migration_problems_only = false;
+                    self.migration_list.reset(0);
                     self.migration_selected = preview
                         .items
                         .iter()
@@ -707,6 +778,9 @@ impl Desktop {
             Event::MigrationInvalidDestinations(rows) => {
                 self.migration_importing = false;
                 self.migration_invalid = rows.into_iter().collect();
+                if self.migration_problems_only {
+                    self.migration_list.reset(0);
+                }
             }
             Event::MigrationImported(result) => {
                 self.migration_importing = false;
@@ -732,7 +806,10 @@ impl Desktop {
                 {
                     draft.previewing = false;
                     match result {
-                        Ok(files) => {
+                        Ok(mut files) => {
+                            files.sort_by(|left, right| {
+                                Path::new(&left.path).cmp(Path::new(&right.path))
+                            });
                             draft.reviewed = files.first().map(|file| file.index);
                             if files.is_empty() {
                                 draft.error =
@@ -756,7 +833,7 @@ impl Desktop {
                             self.inspector_open = true;
                             self.inspector_scroll.set_offset(gpui::Point::default());
                             self.selected = Some(id);
-                            self.filter = 0;
+                            self.filter = LibraryFilter::ALL;
                             self.search
                                 .update(cx, |field, cx| field.set(String::new(), cx));
                             self.close_add(window, cx);
@@ -843,6 +920,9 @@ impl Desktop {
                             field.set(path.to_string_lossy().into_owned(), cx)
                         });
                         view.migration_invalid.remove(&index);
+                        if view.migration_problems_only {
+                            view.migration_list.reset(0);
+                        }
                         cx.notify();
                     }
                     return;
@@ -985,7 +1065,8 @@ impl Desktop {
             .transfers
             .iter()
             .filter(|row| {
-                (self.filter == 0 || row.state == FILTERS[self.filter]) && self.matches_query(row)
+                let options = self.management.options.get(&row.id);
+                self.filter.matches(row, options) && self.matches_query(row, options)
             })
             .collect();
         match self.sort {
@@ -1009,16 +1090,11 @@ impl Desktop {
         rows
     }
 
-    fn matches_query(&self, row: &Transfer) -> bool {
-        let options = self.management.options.get(&row.id);
+    fn matches_query(&self, row: &Transfer, options: Option<&TransferOptions>) -> bool {
         if let Some(category) = self.query.strip_prefix("category:") {
-            options.is_some_and(|o| o.category.to_lowercase() == category.trim())
+            LabelKind::Category.matches(options, category.trim())
         } else if let Some(tag) = self.query.strip_prefix("tag:") {
-            options.is_some_and(|o| {
-                o.tags
-                    .split(", ")
-                    .any(|name| name.to_lowercase() == tag.trim())
-            })
+            LabelKind::Tag.matches(options, tag.trim())
         } else {
             self.query.is_empty()
                 || row.name.to_lowercase().contains(&self.query)
@@ -1031,9 +1107,26 @@ impl Desktop {
 
     fn sample_rates(&mut self, transfers: &[Transfer]) {
         let now = Instant::now();
+        let mut previous = std::mem::replace(
+            &mut self.download_history,
+            HashMap::with_capacity(transfers.len()),
+        );
+        for row in transfers {
+            let mut history = previous.remove(&row.id).unwrap_or_default();
+            while history
+                .front()
+                .is_some_and(|&(at, _)| now - at > RATE_WINDOW)
+            {
+                history.pop_front();
+            }
+            if row.download_rate > 0 {
+                history.push_back((now, row.download_rate));
+            }
+            self.download_history.insert(row.id, history);
+        }
         if self
             .last_rate_sample
-            .is_some_and(|last| now - last < Duration::from_secs(4))
+            .is_some_and(|last| now - last < RATE_INTERVAL)
         {
             return;
         }
@@ -1048,21 +1141,19 @@ impl Desktop {
             }
             history.push_back(rate);
         }
-        let mut previous = std::mem::take(&mut self.download_history);
-        for row in transfers {
-            let mut history = previous.remove(&row.id).unwrap_or_default();
-            if history.len() == RATE_SAMPLES {
-                history.pop_front();
-            }
-            history.push_back(row.download_rate);
-            self.download_history.insert(row.id, history);
-        }
     }
 
     fn reset_list_scroll(&self) {
         self.list_scroll.set_offset(gpui::Point::default());
         self.narrow_scroll.set_offset(gpui::Point::default());
         self.virtual_list.scroll_to(ListOffset::default());
+    }
+
+    fn set_library_filter(&mut self, filter: LibraryFilter, cx: &mut Context<Self>) {
+        self.filter = filter;
+        self.reset_list_scroll();
+        self.sync_inspector();
+        cx.notify();
     }
 
     fn select_relative(&mut self, down: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -1410,10 +1501,9 @@ impl Desktop {
     ) -> Div {
         let collapsed = self.preferences.collapsed;
         let mut counts = [0; FILTERS.len()];
-        counts[0] = self.transfers.len();
         for transfer in &self.transfers {
-            if let Some(index) = FILTERS.iter().position(|state| *state == transfer.state) {
-                counts[index] += 1;
+            for (index, count) in counts.iter_mut().enumerate() {
+                *count += usize::from(LibraryFilter::matches_status(index, transfer));
             }
         }
         let toggle = || {
@@ -1512,10 +1602,10 @@ impl Desktop {
                     .flex()
                     .gap(px(4.))
                     .when(wrapped, |el| el.flex_row().flex_wrap().w_full())
-                    .when(!wrapped, |el| el.flex_col().flex_1())
+                    .when(!wrapped, |el| el.flex_col().flex_none())
                     .children(FILTER_ORDER.map(|index| {
                         let id = ("filter", index);
-                        let active = index == self.filter;
+                        let active = self.filter == LibraryFilter::Status(index);
                         let state_ink = state_color(FILTERS[index], palette);
                         let icon_palette = if active {
                             Palette {
@@ -1557,13 +1647,18 @@ impl Desktop {
                                 .font_weight(FontWeight::BOLD)
                         })
                         .on_click(cx.listener(move |view, _, _, cx| {
-                            view.filter = index;
-                            view.reset_list_scroll();
-                            view.sync_inspector();
-                            cx.notify();
+                            view.set_library_filter(LibraryFilter::Status(index), cx);
                         }))
                     })),
             )
+            .when(!collapsed, |el| {
+                el.children(
+                    [LabelKind::Category, LabelKind::Tag]
+                        .into_iter()
+                        .filter_map(|kind| self.sidebar_labels(kind, palette, wrapped, cx)),
+                )
+            })
+            .when(!wrapped, |el| el.child(div().flex_1()))
             .when(!wrapped && !collapsed, |el| {
                 el.child(
                     control("route-status", palette)
@@ -1621,6 +1716,94 @@ impl Desktop {
             .when(!wrapped && !collapsed && palette.interactive, |el| {
                 el.child(self.resize_grip(ResizablePane::Sidebar, pane_width, palette, cx))
             })
+    }
+
+    fn sidebar_labels(
+        &self,
+        kind: LabelKind,
+        palette: Palette,
+        wrapped: bool,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        let tags = kind == LabelKind::Tag;
+        let section = if tags { "Tags" } else { "Categories" };
+        let mut entries = kind
+            .counts(
+                self.transfers
+                    .iter()
+                    .filter_map(|row| self.management.options.get(&row.id)),
+            )
+            .peekable();
+        entries.peek()?;
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .gap_1()
+                .when(wrapped, |el| el.w_full())
+                .child(
+                    div()
+                        .px_2()
+                        .font_family(MONO_FONT)
+                        .text_size(px(10.))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(palette.quiet)
+                        .child(section),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap_1()
+                        .when(tags || wrapped, |el| el.flex_wrap())
+                        .when(!tags && !wrapped, |el| el.flex_col())
+                        .children(entries.map(|(key, name, count)| {
+                            let id = gpui::SharedString::from(format!("{section}:{key}"));
+                            let label = if tags {
+                                format!("#{name}")
+                            } else {
+                                name.to_owned()
+                            };
+                            let filter = LibraryFilter::Label(kind, key);
+                            let active = self.filter == filter;
+                            control(id, palette)
+                                .min_w_0()
+                                .max_w_full()
+                                .gap_2()
+                                .px_2()
+                                .h(px(if tags { 28. } else { 34. }))
+                                .text_size(px(12.))
+                                .when(!tags, |el| {
+                                    el.rounded(px(12.)).child(icon(
+                                        "folder-open",
+                                        palette.quiet,
+                                        16.,
+                                    ))
+                                })
+                                .when(active, |el| {
+                                    el.bg(palette.select).font_weight(FontWeight::BOLD)
+                                })
+                                .tooltip(make_tooltip(label.clone(), palette))
+                                .child(div().min_w_0().flex_1().truncate().child(label))
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .font_family(MONO_FONT)
+                                        .text_size(px(11.))
+                                        .text_color(palette.quiet)
+                                        .child(count.to_string()),
+                                )
+                                .on_click(cx.listener(move |view, _, _, cx| {
+                                    let filter = if view.filter == filter {
+                                        LibraryFilter::ALL
+                                    } else {
+                                        filter.clone()
+                                    };
+                                    view.set_library_filter(filter, cx);
+                                }))
+                        })),
+                ),
+        )
     }
 
     fn library_toolbar(
@@ -1813,9 +1996,9 @@ impl Desktop {
                             (
                                 "No transfers match",
                                 if self.query.is_empty() {
-                                    "There are no transfers with this status."
+                                    "There are no transfers that match this filter."
                                 } else {
-                                    "Try a different search or show all statuses."
+                                    "Try a different search or clear the filter."
                                 },
                             )
                         };
@@ -1860,14 +2043,11 @@ impl Desktop {
                                                 });
                                                 window.focus(&view.search.read(cx).focus);
                                             }))))
-                                    .when(!fresh && self.filter != 0, |el| el
-                                        .child(button("clear-status", icon_label("list", "Show all statuses", palette.quiet), palette, false)
+                                    .when(!fresh && self.filter != LibraryFilter::ALL, |el| el
+                                        .child(button("clear-filter", icon_label("list", "Clear filter", palette.quiet), palette, false)
                                             .on_click(cx.listener(|view, _, window, cx| {
-                                                view.filter = 0;
-                                                view.reset_list_scroll();
-                                                view.sync_inspector();
+                                                view.set_library_filter(LibraryFilter::ALL, cx);
                                                 window.focus(&view.focus);
-                                                cx.notify();
                                             })))),
                                 ),
                             ("empty-library-in", usize::from(fresh)),
@@ -2401,6 +2581,9 @@ impl Desktop {
                 .when_some(pieces, |el, map| {
                     el.child(download_pieces(map, panel_width, palette))
                 })
+                .when_some(self.download_history.get(&id), |el, history| {
+                    el.child(download_chart(history, palette))
+                })
                 .child(
                     div().flex().gap_2().children(
                         [
@@ -2423,11 +2606,6 @@ impl Desktop {
                         }),
                     ),
                 )
-                .when_some(self.download_history.get(&id), |el, history| {
-                    el.when(row.state == "Downloading" && history.len() > 1, |el| {
-                        el.child(download_chart(history, palette))
-                    })
-                })
                 .when(!row.error.is_empty(), |el| {
                     el.child(
                         div()
@@ -2448,7 +2626,7 @@ impl Desktop {
                         .child(
                             div().flex().gap_2().children(
                                 [
-                                    ("Peers", row.peers.to_string()),
+                                    ("Peers", format!("{} of {}", row.peers, row.known_peers)),
                                     (
                                         "Ratio",
                                         if row.downloaded > 0 {
@@ -2473,6 +2651,14 @@ impl Desktop {
                                                 .font_weight(FontWeight::BOLD)
                                                 .child(value),
                                         )
+                                        .when(label == "Peers", |el| {
+                                            let label =
+                                                if row.seeds == 1 { "seed" } else { "seeds" };
+                                            el.child(quiet(
+                                                format!("{} {label}", row.seeds),
+                                                palette,
+                                            ))
+                                        })
                                 }),
                             ),
                         )
@@ -3714,12 +3900,13 @@ impl Desktop {
         cx: &Context<Self>,
     ) -> Div {
         let search = self.file_search.read(cx).text.trim().to_lowercase();
-        let mut matches = draft
-            .files
-            .iter()
-            .filter(|file| search.is_empty() || file.path.to_lowercase().contains(&search));
-        let entries: Vec<_> = matches.by_ref().take(draft.file_limit).collect();
-        let has_more = matches.next().is_some();
+        let entries = review_tree(
+            &draft.files,
+            &draft.collapsed_folders,
+            &search,
+            draft.file_limit + 1,
+        );
+        let has_more = entries.len() > draft.file_limit;
 
         div()
             .flex_1()
@@ -3810,8 +3997,21 @@ impl Desktop {
                     })
                     .children(
                         entries
-                            .iter()
-                            .map(|file| self.review_row(file, draft, palette, cx)),
+                            .into_iter()
+                            .take(draft.file_limit)
+                            .map(|entry| match entry {
+                                ReviewEntry::Folder(path, depth) => self.review_folder(
+                                    path,
+                                    depth,
+                                    draft,
+                                    search.is_empty(),
+                                    palette,
+                                    cx,
+                                ),
+                                ReviewEntry::File(file, depth) => {
+                                    self.review_row(file, depth, draft, palette, cx)
+                                }
+                            }),
                     )
                     .when(has_more, |el| {
                         el.child(
@@ -3828,6 +4028,55 @@ impl Desktop {
                         )
                     }),
             )
+    }
+
+    fn review_folder(
+        &self,
+        path: &Path,
+        depth: usize,
+        draft: &Draft,
+        can_toggle: bool,
+        palette: Palette,
+        cx: &Context<Self>,
+    ) -> Div {
+        let collapsed = can_toggle && draft.collapsed_folders.contains(path);
+        let label = path
+            .file_name()
+            .unwrap_or(path.as_os_str())
+            .to_string_lossy()
+            .into_owned();
+        let path = path.to_owned();
+        let interaction = Palette {
+            interactive: palette.interactive && can_toggle && !draft.submitting,
+            ..palette
+        };
+        div().pl(review_indent(depth)).child(
+            control(
+                gpui::SharedString::from(format!("review-folder:{}", path.display())),
+                interaction,
+            )
+            .h(px(31.))
+            .px_2()
+            .gap_2()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_sm()
+            .text_color(palette.quiet)
+            .child(div().w(px(14.)).child(if collapsed { "▸" } else { "▾" }))
+            .child(div().min_w_0().truncate().child(label))
+            .when(interaction.interactive, |el| {
+                el.tooltip(make_tooltip(path.display().to_string(), palette))
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        if let Some(draft) = &mut view.draft
+                            && !draft.submitting
+                        {
+                            if !draft.collapsed_folders.remove(&path) {
+                                draft.collapsed_folders.insert(path.clone());
+                            }
+                            cx.notify();
+                        }
+                    }))
+            }),
+        )
     }
 
     fn review_destination(&self, file: &TorrentFile, palette: Palette, cx: &Context<Self>) -> Div {
@@ -3869,18 +4118,20 @@ impl Desktop {
     fn review_row(
         &self,
         file: &TorrentFile,
+        depth: usize,
         draft: &Draft,
         palette: Palette,
         cx: &Context<Self>,
     ) -> Div {
         let index = file.index;
         let selected = !draft.skipped.contains(&index);
-        let (name, folder) = file_parts(&file.path);
+        let (name, _) = file_parts(&file.path);
         div()
             .flex()
             .items_center()
             .gap_1()
-            .px_1()
+            .pl(review_indent(depth))
+            .pr_1()
             .py_1()
             .rounded(px(10.))
             .when(Some(index) == draft.reviewed, |el| el.bg(palette.hover))
@@ -3924,15 +4175,6 @@ impl Desktop {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(name.to_owned()),
                     )
-                    .when_some(folder, |el, folder| {
-                        el.child(
-                            quiet(folder.to_owned(), palette)
-                                .font_family(MONO_FONT)
-                                .line_height(px(15.))
-                                .max_w_full()
-                                .truncate(),
-                        )
-                    })
                     .on_click(cx.listener(move |view, _, _, cx| {
                         if let Some(draft) = &mut view.draft
                             && !draft.submitting
@@ -4590,6 +4832,51 @@ fn file_parts(path: &str) -> (&str, Option<&str>) {
     (name, parent)
 }
 
+enum ReviewEntry<'a> {
+    Folder(&'a Path, usize),
+    File(&'a TorrentFile, usize),
+}
+
+fn review_indent(depth: usize) -> Pixels {
+    px(4. + 14. * depth.min(6) as f32)
+}
+
+fn review_tree<'a>(
+    files: &'a [TorrentFile],
+    collapsed: &HashSet<PathBuf>,
+    query: &str,
+    limit: usize,
+) -> Vec<ReviewEntry<'a>> {
+    let mut entries = Vec::new();
+    let mut shown_folders = HashSet::new();
+    'files: for file in files {
+        if !query.is_empty() && !file.path.to_lowercase().contains(query) {
+            continue;
+        }
+        let folders: Vec<_> = Path::new(&file.path)
+            .ancestors()
+            .skip(1)
+            .filter(|parent| parent.file_name().is_some())
+            .collect();
+        for (depth, folder) in folders.iter().rev().copied().enumerate() {
+            if shown_folders.insert(folder) {
+                entries.push(ReviewEntry::Folder(folder, depth));
+                if entries.len() == limit {
+                    break 'files;
+                }
+            }
+            if query.is_empty() && collapsed.contains(folder) {
+                continue 'files;
+            }
+        }
+        entries.push(ReviewEntry::File(file, folders.len()));
+        if entries.len() == limit {
+            break;
+        }
+    }
+    entries
+}
+
 fn absolute_folder(text: &str) -> Option<PathBuf> {
     let path = match text.strip_prefix("~/") {
         Some(relative) => dirs::home_dir()?.join(relative),
@@ -4717,7 +5004,21 @@ fn download_pieces(map: &PieceMap, panel_width: gpui::Pixels, palette: Palette) 
         })
 }
 
-fn download_chart(history: &VecDeque<i32>, palette: Palette) -> Div {
+fn download_samples(history: &VecDeque<(Instant, i32)>, now: Instant) -> [i64; RATE_SAMPLES] {
+    let mut samples = [0; RATE_SAMPLES];
+    for &(at, bytes) in history {
+        let age = now.saturating_duration_since(at);
+        if age <= RATE_WINDOW {
+            let index = RATE_SAMPLES - 1 - (age.as_secs() / RATE_INTERVAL.as_secs()) as usize;
+            samples[index] = samples[index].max(i64::from(bytes));
+        }
+    }
+    samples
+}
+
+fn download_chart(history: &VecDeque<(Instant, i32)>, palette: Palette) -> Div {
+    let samples = download_samples(history, Instant::now());
+    let peak = samples.into_iter().max().unwrap_or(0);
     div()
         .flex()
         .flex_col()
@@ -4728,26 +5029,22 @@ fn download_chart(history: &VecDeque<i32>, palette: Palette) -> Div {
         .child(
             div()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
                 .gap_2()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child("Download activity"),
-                )
-                .child(quiet("Last minute", palette)),
+                .font_family(MONO_FONT)
+                .child(quiet("Last 60 s · Download", palette))
+                .child(quiet(format!("Peak {}", rate(peak)), palette)),
         )
-        .child(rate_plot(
-            history.iter().map(|&rate| i64::from(rate)).collect(),
+        .child(traffic_plot(
+            samples.into_iter().collect(),
             palette.download,
             palette,
         ))
-        .child(rate_axis(palette))
 }
 
-fn traffic_rates(transfers: &[Transfer]) -> [i64; 2] {
+pub(crate) fn traffic_rates(transfers: &[Transfer]) -> [i64; 2] {
     transfers.iter().fold([0, 0], |[down, up], row| {
         [
             down + i64::from(row.download_rate),
@@ -4808,15 +5105,6 @@ fn rate_plot(rates: Vec<i64>, color: Rgba, palette: Palette) -> gpui::Canvas<()>
     .border_color(palette.line)
 }
 
-fn rate_axis(palette: Palette) -> Div {
-    div()
-        .flex()
-        .justify_between()
-        .font_family(MONO_FONT)
-        .child(quiet("60s ago", palette).text_size(px(11.)))
-        .child(quiet("Now", palette).text_size(px(11.)))
-}
-
 fn state_color(state: &str, palette: Palette) -> Rgba {
     match state {
         "Seeding" => palette.seed,
@@ -4866,5 +5154,177 @@ pub(crate) fn row_rate(row: &Transfer) -> (Option<(&'static str, i64)>, Option<S
         (Some(("arrow-up", row.upload_rate.into())), None)
     } else {
         (None, None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn review_tree_keeps_paths_and_indices_when_collapsing_or_searching() {
+        let files = [
+            ("Film/clip.mkv", 5),
+            ("Film/subtitles/en.srt", 2),
+            ("Film/subtitles/fr.srt", 4),
+            ("Film extras/notes.txt", 0),
+            ("README.txt", 7),
+        ]
+        .map(|(path, index)| TorrentFile {
+            index,
+            path: path.into(),
+            size: 1,
+            selected: true,
+            priority: 4,
+        });
+        let describe = |entries: Vec<ReviewEntry<'_>>| {
+            entries
+                .into_iter()
+                .map(|entry| match entry {
+                    ReviewEntry::Folder(path, depth) => (
+                        path.file_name().unwrap().to_string_lossy().into_owned(),
+                        depth,
+                        None,
+                    ),
+                    ReviewEntry::File(file, depth) => {
+                        (file_parts(&file.path).0.to_owned(), depth, Some(file.index))
+                    }
+                })
+                .collect::<Vec<_>>()
+        };
+        let collapsed = HashSet::from([PathBuf::from("Film/subtitles")]);
+        assert_eq!(
+            describe(review_tree(&files, &collapsed, "", 12)),
+            [
+                ("Film".into(), 0, None),
+                ("clip.mkv".into(), 1, Some(5)),
+                ("subtitles".into(), 1, None),
+                ("Film extras".into(), 0, None),
+                ("notes.txt".into(), 1, Some(0)),
+                ("README.txt".into(), 0, Some(7)),
+            ]
+        );
+        assert_eq!(
+            describe(review_tree(&files, &collapsed, "fr.srt", 12)),
+            [
+                ("Film".into(), 0, None),
+                ("subtitles".into(), 1, None),
+                ("fr.srt".into(), 2, Some(4)),
+            ]
+        );
+        assert_eq!(review_tree(&files, &HashSet::new(), "", 2).len(), 2);
+    }
+
+    #[test]
+    fn transfer_graph_uses_only_samples_in_the_last_minute() {
+        let start = Instant::now();
+        let now = start + Duration::from_secs(80);
+        let history = VecDeque::from([
+            (start, 999),
+            (now - RATE_WINDOW - Duration::from_millis(1), 800),
+            (now - RATE_WINDOW, 100),
+            (now - Duration::from_secs(9), 200),
+            (now, 50),
+        ]);
+        let samples = download_samples(&history, now);
+        assert_eq!(samples[0], 100);
+        assert_eq!(samples[RATE_SAMPLES - 3], 200);
+        assert_eq!(samples[RATE_SAMPLES - 2], 0);
+        assert_eq!(samples[RATE_SAMPLES - 1], 50);
+        assert_eq!(samples.into_iter().max(), Some(200));
+        assert_eq!(
+            download_samples(&history, now + RATE_WINDOW + Duration::from_millis(1)),
+            [0; RATE_SAMPLES]
+        );
+    }
+
+    #[test]
+    fn sidebar_counts_categories_case_insensitively() {
+        let options = [
+            TransferOptions {
+                category: "Linux images".into(),
+                ..Default::default()
+            },
+            TransferOptions {
+                category: " linux images ".into(),
+                ..Default::default()
+            },
+            TransferOptions {
+                category: "Photos, videos".into(),
+                ..Default::default()
+            },
+            TransferOptions::default(),
+        ];
+        assert_eq!(
+            LabelKind::Category
+                .counts(options.iter())
+                .collect::<Vec<_>>(),
+            [
+                ("linux images".into(), "Linux images", 2),
+                ("photos, videos".into(), "Photos, videos", 1),
+            ]
+        );
+        assert!(LabelKind::Category.matches(Some(&options[2]), "photos, videos"));
+        assert!(!LabelKind::Category.matches(Some(&options[2]), "photos"));
+        assert!(LabelKind::Category.matches(Some(&options[3]), ""));
+        assert!(!LabelKind::Category.matches(None, "linux images"));
+    }
+
+    #[test]
+    fn sidebar_counts_each_tag_once_per_transfer() {
+        let options = [
+            TransferOptions {
+                tags: "LTS, lts, , mirror".into(),
+                ..Default::default()
+            },
+            TransferOptions {
+                tags: "lts,mirror archive".into(),
+                ..Default::default()
+            },
+        ];
+        assert_eq!(
+            LabelKind::Tag.counts(options.iter()).collect::<Vec<_>>(),
+            [
+                ("lts".into(), "LTS", 2),
+                ("mirror".into(), "mirror", 1),
+                ("mirror archive".into(), "mirror archive", 1),
+            ]
+        );
+        assert!(LabelKind::Tag.matches(Some(&options[1]), "mirror archive"));
+        assert!(!LabelKind::Tag.matches(Some(&options[1]), "mirror"));
+    }
+
+    #[test]
+    fn completed_filter_includes_finished_transfers_in_multiple_states() {
+        let mut row = Transfer {
+            id: 1,
+            name: "Fixture".into(),
+            progress: 1.0,
+            download_rate: 0,
+            upload_rate: 0,
+            size: 100,
+            wanted: 100,
+            remaining: 0,
+            peers: 0,
+            known_peers: 0,
+            seeds: 0,
+            destination: String::new(),
+            state: "Paused".into(),
+            error: String::new(),
+            paused: true,
+            finished: true,
+            has_metadata: true,
+            downloaded: 100,
+            uploaded: 0,
+        };
+        let completed = LibraryFilter::Status(COMPLETED_FILTER);
+        assert!(completed.matches(&row, None));
+        assert!(LibraryFilter::Status(3).matches(&row, None));
+        for state in ["Seeding", "Ratio reached", "Queued"] {
+            row.state = state.into();
+            assert!(completed.matches(&row, None));
+        }
+        row.finished = false;
+        assert!(!completed.matches(&row, None));
     }
 }

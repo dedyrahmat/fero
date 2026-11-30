@@ -23,6 +23,8 @@ header,.add-row{display:flex;align-items:center;justify-content:space-between;ga
 .identity svg{display:block;width:2rem;height:2rem;flex:none}
 h1{font-size:1.25rem;line-height:1.1;letter-spacing:-.04em;margin:0}
 .session{font:.68rem/1.5 ui-monospace,monospace;color:var(--quiet);overflow-wrap:anywhere}
+.rates,.transfer-swarm{display:flex;flex-wrap:wrap;gap:.15rem .75rem;color:var(--quiet);font:.71rem/1.5 ui-monospace,monospace}
+.rates{margin:.45rem 0 0;padding:0 .25rem}
 h2,h3{font-size:.95rem;margin:0;overflow-wrap:anywhere}
 .add-panel,article{min-width:0;padding:.85rem;border-radius:1.15rem;background:var(--card)}
 .add-panel{margin:.9rem 0 .8rem;font-size:.82rem}
@@ -88,6 +90,7 @@ article:focus-within{border-color:var(--accent)}
 <body>
 <main>
 <header><div class="identity"><span aria-hidden="true"><!-- FERO_BRAND --></span><div><h1>Fero</h1><div class="session"><!-- FERO_ADDRESS --> · signed in</div></div></div><a class="refresh" href="/">Refresh</a></header>
+<p class="rates" aria-label="Library transfer rates"><span><span class="sr-only">Download </span><span aria-hidden="true">↓ </span><!-- FERO_DOWNLOAD_RATE --></span><span><span class="sr-only">Upload </span><span aria-hidden="true">↑ </span><!-- FERO_UPLOAD_RATE --></span></p>
 <section class="add-panel" aria-label="Add torrent">
 <form action="/magnet" method="post">
 <label for="magnet">Add a magnet</label>

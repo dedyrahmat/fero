@@ -1,4 +1,4 @@
-use super::management::{EditTarget, NetworkRoute};
+use super::management::{DnsPreset, EditTarget, NetworkRoute};
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -55,6 +55,24 @@ enum SettingsForm {
 
 fn narrow_settings(window: &Window) -> bool {
     window.viewport_size().width < px(732.)
+}
+
+fn import_has_problem(item: &fero::MigrationItem, invalid_destination: bool) -> bool {
+    !item.duplicate && (item.missing || item.bytes.is_empty() || invalid_destination)
+}
+
+fn import_visible_rows(
+    items: &[fero::MigrationItem],
+    invalid: &HashSet<usize>,
+    problems_only: bool,
+) -> Vec<usize> {
+    items
+        .iter()
+        .enumerate()
+        .filter_map(|(index, item)| {
+            (!problems_only || import_has_problem(item, invalid.contains(&index))).then_some(index)
+        })
+        .collect()
 }
 
 impl Desktop {
@@ -953,7 +971,7 @@ impl Desktop {
             Some(EditTarget::Network(route)) => *route,
             _ => NetworkRoute::from_settings(saved),
         };
-        let fields: Vec<_> = [2, 3, 4, 0, 1]
+        let fields: Vec<_> = [2, 3, 0, 1]
             .into_iter()
             .filter(|&i| route.shows_field(i))
             .collect();
@@ -972,17 +990,83 @@ impl Desktop {
                             .when(!busy, |el| el.on_click(cx.listener(move |view, _, _, cx| {
                                 if let Some(editor) = view.settings_forms[form as usize].as_mut().filter(|editor| !editor.busy()) {
                                     editor.target = EditTarget::Network(option);
+                                    editor.dns_menu = false;
                                     editor.error = None;
                                     cx.notify();
                                 }
                             })))
                     })))
                 .child(self.settings_fields(form, &fields, if window.viewport_size().width >= px(1110.) { fields.len() as u16 } else { 2 }, palette, window, cx))
+                .when(route == NetworkRoute::Vpn, |el| el.children(editor.map(|editor| self.vpn_dns_settings(editor, palette, window, cx))))
                 .when_some(self.management.network_problem.as_ref(), |el, error| el.child(quiet(error.clone(), palette).text_color(palette.danger)))
                 .child(div().flex().flex_wrap().items_center().justify_between().gap_2()
-                    .child(quiet("Fero pauses transfers instead of falling back if the selected route becomes unavailable. Port 0 is automatic.", palette))
+                    .child(quiet("Fero pauses transfers instead of falling back if the selected route becomes unavailable. Port 0 is automatic.", palette).max_w_full())
                     .child(self.settings_save(form, "Save route", palette, cx)))
                 .children(self.settings_form_error(form, palette)))
+    }
+
+    fn vpn_dns_settings(
+        &self,
+        editor: &Editor,
+        palette: Palette,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
+        let controls = Palette {
+            interactive: palette.interactive && !editor.busy(),
+            ..palette
+        };
+        let selected = DnsPreset::OPTIONS
+            .iter()
+            .find(|(preset, _)| *preset == editor.dns_preset)
+            .map_or("Custom…", |(_, label)| *label);
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(quiet("DNS server", palette))
+            .child(
+                div().child(
+                    button("vpn-dns-presets", selected, controls, false)
+                        .justify_between()
+                        .child(icon("alt-arrow-down", palette.quiet, 16.))
+                        .when(controls.interactive, |el| {
+                            el.on_click(cx.listener(|view, _, _, cx| {
+                                if let Some(editor) =
+                                    &mut view.settings_forms[SettingsForm::Route as usize]
+                                {
+                                    editor.dns_menu = !editor.dns_menu;
+                                    cx.notify();
+                                }
+                            }))
+                        }),
+                ),
+            )
+            .when(editor.dns_menu && controls.interactive, |el| {
+                el.child(
+                    div().flex().flex_col().gap_1().items_start().children(
+                        DnsPreset::OPTIONS.into_iter().enumerate().map(
+                            |(index, (preset, label))| {
+                                quiet_button(("vpn-dns-preset", index), label, controls)
+                                    .when(editor.dns_preset == preset, |el| el.bg(palette.select))
+                                    .on_click(cx.listener(move |view, _, _, cx| {
+                                        if let Some(editor) =
+                                            &mut view.settings_forms[SettingsForm::Route as usize]
+                                        {
+                                            editor.dns_preset = preset;
+                                            editor.dns_menu = false;
+                                            editor.error = None;
+                                            cx.notify();
+                                        }
+                                    }))
+                            },
+                        ),
+                    ),
+                )
+            })
+            .when(editor.dns_preset == DnsPreset::Custom, |el| {
+                el.child(self.settings_fields(SettingsForm::Route, &[4], 1, palette, window, cx))
+            })
     }
 
     fn watched_folders(&self, palette: Palette, cx: &Context<Self>) -> Div {
@@ -1062,12 +1146,20 @@ impl Desktop {
             .iter()
             .enumerate()
             .filter(|(index, item)| {
-                !item.duplicate
-                    && (item.missing
-                        || item.bytes.is_empty()
-                        || self.migration_invalid.contains(index))
+                import_has_problem(item, self.migration_invalid.contains(index))
             })
             .count();
+        let visible = import_visible_rows(
+            &preview.items,
+            &self.migration_invalid,
+            self.migration_problems_only,
+        );
+        if self.migration_list.item_count() != visible.len() {
+            self.migration_list.reset(visible.len());
+        }
+        let list_height = (window.viewport_size().height * 0.50)
+            .min(px(if wide { 88. } else { 176. }) * visible.len() as f32);
+        let view = cx.entity().downgrade();
         div()
             .flex()
             .flex_col()
@@ -1130,6 +1222,21 @@ impl Desktop {
                                 .text_color(color)
                                 .child(label)
                         }),
+                    )
+                    .child(
+                        checkbox(
+                            "migration-problems-only",
+                            "Show problems only",
+                            self.migration_problems_only,
+                            controls,
+                        )
+                        .when(controls.interactive, |el| {
+                            el.on_click(cx.listener(|view, _, _, cx| {
+                                view.migration_problems_only = !view.migration_problems_only;
+                                view.migration_list.reset(0);
+                                cx.notify();
+                            }))
+                        }),
                     ),
             )
             .child(
@@ -1144,18 +1251,79 @@ impl Desktop {
                             div()
                                 .flex()
                                 .gap_3()
-                                .pl(px(52.))
-                                .pr_3()
+                                .px_3()
                                 .py_3()
-                                .child(settings_caption("NAME", palette).flex_1().min_w_0())
-                                .child(settings_caption("CATEGORY", palette).w(relative(0.14)))
-                                .child(settings_caption("DESTINATION", palette).w(relative(0.30)))
-                                .child(settings_caption("STATUS", palette).w(relative(0.23))),
+                                .child(
+                                    settings_caption("NAME", palette)
+                                        .flex_1()
+                                        .min_w_0()
+                                        .pl(px(36.)),
+                                )
+                                .child(
+                                    settings_caption("CATEGORY", palette)
+                                        .w(relative(0.14))
+                                        .flex_none(),
+                                )
+                                .child(
+                                    settings_caption("DESTINATION", palette)
+                                        .w(relative(0.30))
+                                        .flex_none(),
+                                )
+                                .child(
+                                    settings_caption("STATUS", palette)
+                                        .w(relative(0.23))
+                                        .flex_none(),
+                                ),
                         )
                     })
-                    .children(preview.items.iter().enumerate().map(|(index, item)| {
-                        self.import_row(index, item, wide, controls, window, cx)
-                    })),
+                    .when(visible.is_empty(), |el| {
+                        el.child(
+                            quiet(
+                                if self.migration_problems_only {
+                                    "No transfers with problems."
+                                } else {
+                                    "No transfers found."
+                                },
+                                palette,
+                            )
+                            .p_3(),
+                        )
+                    })
+                    .when(!visible.is_empty(), |el| {
+                        el.child(
+                            gpui::list(
+                                self.migration_list.clone(),
+                                move |position, window, app| {
+                                    view.update(app, |view, cx| {
+                                        let index = visible[position];
+                                        let item =
+                                            &view.migration.as_ref().expect("import preview").items
+                                                [index];
+                                        view.migration_destinations.entry(index).or_insert_with(
+                                            || {
+                                                cx.new(|cx| {
+                                                    let mut field =
+                                                        TextField::new("Save folder", false, cx);
+                                                    field.set(
+                                                        item.destination
+                                                            .to_string_lossy()
+                                                            .into_owned(),
+                                                        cx,
+                                                    );
+                                                    field
+                                                })
+                                            },
+                                        );
+                                        view.import_row(index, item, wide, controls, window, cx)
+                                            .into_any_element()
+                                    })
+                                    .unwrap_or_else(|_| div().into_any_element())
+                                },
+                            )
+                            .w_full()
+                            .h(list_height),
+                        )
+                    }),
             )
             .when(!self.migration_invalid.is_empty(), |el| {
                 el.child(
@@ -1253,16 +1421,16 @@ impl Desktop {
             .into_owned();
         div()
             .flex()
+            .w_full()
             .gap_3()
             .px_3()
             .py_2()
             .min_w_0()
             .when(!wide, |el| el.flex_col())
             .when(wide, |el| el.items_center())
-            .when(
-                !item.duplicate && (invalid || item.missing || item.bytes.is_empty()),
-                |el| el.bg(palette.tile_colors[0].0),
-            )
+            .when(import_has_problem(item, invalid), |el| {
+                el.bg(palette.tile_colors[0].0)
+            })
             .child(
                 div()
                     .flex()
@@ -1286,7 +1454,6 @@ impl Desktop {
                                         if !view.migration_selected.remove(&index) {
                                             view.migration_selected.insert(index);
                                         }
-                                        view.migration_invalid.remove(&index);
                                         cx.notify();
                                     }))
                                 })
@@ -1370,8 +1537,15 @@ impl Desktop {
             .migration_selected
             .iter()
             .map(|&index| {
-                let field = self.migration_destinations[&index].read(cx);
-                (index, PathBuf::from(field.text.trim()))
+                let destination = self.migration_destinations.get(&index).map_or_else(
+                    || {
+                        self.migration.as_ref().expect("import preview").items[index]
+                            .destination
+                            .clone()
+                    },
+                    |field| PathBuf::from(field.read(cx).text.trim()),
+                );
+                (index, destination)
             })
             .collect();
         selected.sort_unstable_by_key(|(index, _)| *index);
@@ -1805,4 +1979,43 @@ pub(super) fn network_route_text(network: &fero::NetworkSettings) -> String {
     } else {
         "Direct".into()
     }
+}
+
+#[cfg(test)]
+#[test]
+fn import_problem_filter_keeps_original_row_indices() {
+    let ready = fero::MigrationItem {
+        source: PathBuf::new(),
+        torrent: PathBuf::new(),
+        destination: PathBuf::new(),
+        category: String::new(),
+        tags: String::new(),
+        duplicate: false,
+        missing: false,
+        resume: Vec::new(),
+        bytes: vec![1],
+    };
+    let items = [
+        ready.clone(),
+        fero::MigrationItem {
+            duplicate: true,
+            missing: true,
+            ..ready.clone()
+        },
+        fero::MigrationItem {
+            bytes: Vec::new(),
+            ..ready.clone()
+        },
+        fero::MigrationItem {
+            missing: true,
+            ..ready.clone()
+        },
+        ready,
+    ];
+    let invalid = HashSet::from([1, 4]);
+    assert_eq!(import_visible_rows(&items, &invalid, true), [2, 3, 4]);
+    assert_eq!(
+        import_visible_rows(&items, &invalid, false),
+        [0, 1, 2, 3, 4]
+    );
 }

@@ -43,10 +43,10 @@ These phases build on the [first-release roadmap](docs/development.md#first-rele
 - [x] Replace library filters with Settings categories while Settings is open: **Downloads** (default), **Appearance**, **Network & remote access**, **Automation & startup**, and **Import library**. On narrow windows, show a category list and a Back button. Render only the active section.
 - [x] Show saved values at a glance, including the default folder and transfer limits. Separate **Before adding a magnet: Review files / Skip file review** from **After adding: Start downloading / Keep paused**. Preserve existing preference behavior.
 - [x] Offer a Direct / SOCKS5 / VPN selector and show only the relevant route fields. Distinguish the saved route from the active route when a restart is required. Keep existing routing behavior.
-- [ ] Give qBittorrent import its own choose → review → import flow. Validate selected destinations on the worker and show row-level errors instead of silently omitting selections. Reuse the library’s visible-row rendering pattern for large previews. Preserve paused imports and duplicate handling.
+- [x] Give qBittorrent import its own choose → review → import flow. Validate selected destinations on the worker and show row-level errors instead of silently omitting selections. Reuse the library’s visible-row rendering pattern for large previews. Preserve paused imports and duplicate handling.
 - [ ] Verify keyboard navigation and visible focus at 480 and 1060 pixels wide in light and dark. Check that users can change the save folder, identify the active network route, return to the same library state, and reopen Fero with their changes saved. Verify that an unavailable import destination produces an actionable error.
 
-Phase 1 is in progress. The import page now flags unavailable destinations per row and keeps the preview available for correction. Large-preview rendering and native desktop acceptance remain open.
+Phase 1 is in progress. The import preview renders visible rows on demand and retains destination edits and selections while filtering. The broader Settings desktop acceptance check remains open.
 
 ### Phase 2 — Warn before a download runs out of space
 

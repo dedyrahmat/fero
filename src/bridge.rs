@@ -11,6 +11,8 @@ pub(crate) mod ffi {
         wanted: i64,
         remaining: i64,
         peers: i32,
+        known_peers: i32,
+        seeds: i32,
         destination: String,
         state: String,
         error: String,

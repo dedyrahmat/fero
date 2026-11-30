@@ -148,13 +148,23 @@ Each box can be its own pull request. Add a Rust test for each new rule or data 
 
 ### Phase 7: Interface only
 
-- [ ] Sidebar categories and tags with counts and filtering; Completed filter.
-- [ ] Reset transfer options.
-- [ ] Import: show problems only; render only visible rows.
-- [ ] Folder tree in file review.
-- [ ] Seed and peer counts; total rates on the phone page.
-- [ ] VPN DNS presets with a custom entry.
-- [ ] 60-second graph per transfer with its peak.
+- [x] Sidebar categories and tags with counts and filtering; Completed filter.
+- [x] Reset transfer options.
+- [x] Import: show problems only; render only visible rows.
+- [x] Folder tree in file review.
+- [x] Seed and peer counts; total rates on the phone page.
+- [x] VPN DNS presets with a custom entry.
+- [x] 60-second graph per transfer with its peak.
+
+**Sidebar behavior:** Categories and tags use saved transfer options. Counts cover the whole library and group names case-insensitively. One sidebar filter can be active alongside search. Completed uses the engine's finished flag and includes paused transfers that finished downloading.
+
+**Transfer options and import:** Reset clears the category and tags and restores library inheritance for speed caps and the seeding goal. Save applies the reset. Import problem filtering preserves row selections and destination edits. GPUI creates visible rows and their editable fields on demand. File review keeps original file indices and selections when folders collapse or search reveals their contents.
+
+**Network and traffic:** VPN DNS offers 10.64.0.1, Quad9, Cloudflare, numeric peers only, and custom IPv4 or IPv6 with an optional port. The inspector and phone page show connected seeds and connected peers out of known peers. The inspector keeps a rolling 60-second download peak per transfer. The phone page puts combined download and upload rates below the header so Refresh stays visible.
+
+**Behavior verification (macOS 15.8.3):** Formatting and the locked build passed, with 14 desktop tests and 28 engine tests passing and 2 engine tests ignored by default. The desktop helper separately verified restart and byte-for-byte reseeding with a torrent file and a magnet. Desktop checks covered sidebar counts and filter activation, reset with Cancel and Save, folder collapse with a skipped file, a saved custom DNS address, and a live download peak and seed count. A 130-row import preview retained edits and selections across filtering. Skipping its three problem rows imported all 127 ready transfers paused and preserved the source profile. The LAN page returned 401 before authentication and served live counts and rates after authentication with the existing content security policy.
+
+**Visual acceptance:** Compared the Main, Add Torrent, Transfer Options, Network, and Import views at the 1440 px reference width. Display height limited the wide captures, so longer views were checked in sections. Checked light and dark at 1060×700 and 480×540 with visible Tab focus, and the Phone board at 390×844 with no horizontal overflow down to 320 px. Categories use the shared folder icon and wrap alongside tags at narrow widths. Import keeps editable destination fields and a bounded scrolling list. DNS presets open inline. The phone page keeps Refresh and places counts on a separate line.
 
 ### Phase 8: Background worker and storage
 

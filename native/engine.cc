@@ -563,6 +563,7 @@ rust::Vec<Transfer> Engine::snapshot() {
                              status.download_payload_rate, status.upload_payload_rate,
                              status.total, status.total_wanted,
                              status.total_wanted - status.total_wanted_done, status.num_peers,
+                             std::max(status.num_peers, status.list_peers), status.num_seeds,
                              rust::String::lossy(status.save_path), state,
                              rust::String::lossy(status.errc ? status.errc.message() : ""), paused,
                              status.is_finished, status.has_metadata, status.all_time_download,

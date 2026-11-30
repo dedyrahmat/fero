@@ -3,6 +3,7 @@ use crate::ManagementEdit;
 use fero::{Bandwidth, LibraryLimits, NetworkSettings, Tracker, TransferOptions};
 use std::cell::Cell;
 use std::collections::BTreeSet;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::rc::Rc;
 
 pub(super) enum EditTarget {
@@ -20,6 +21,50 @@ pub(super) enum NetworkRoute {
     Direct,
     Socks5,
     Vpn,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum DnsPreset {
+    Vpn,
+    Quad9,
+    Cloudflare,
+    #[default]
+    None,
+    Custom,
+}
+
+impl DnsPreset {
+    pub(super) const OPTIONS: [(Self, &'static str); 5] = [
+        (Self::Vpn, "VPN preset · 10.64.0.1"),
+        (Self::Quad9, "Quad9 · 9.9.9.9"),
+        (Self::Cloudflare, "Cloudflare · 1.1.1.1"),
+        (Self::None, "None · numeric peers only"),
+        (Self::Custom, "Custom…"),
+    ];
+
+    fn from_address(address: Option<SocketAddr>) -> Self {
+        [Self::Vpn, Self::Quad9, Self::Cloudflare, Self::None]
+            .into_iter()
+            .find(|preset| preset.address("").ok() == Some(address))
+            .unwrap_or(Self::Custom)
+    }
+
+    fn address(self, custom: &str) -> anyhow::Result<Option<SocketAddr>> {
+        let ip = match self {
+            Self::Vpn => Ipv4Addr::new(10, 64, 0, 1),
+            Self::Quad9 => Ipv4Addr::new(9, 9, 9, 9),
+            Self::Cloudflare => Ipv4Addr::new(1, 1, 1, 1),
+            Self::None => return Ok(None),
+            Self::Custom => {
+                return custom
+                    .parse::<SocketAddr>()
+                    .or_else(|_| custom.parse::<IpAddr>().map(|ip| (ip, 53).into()))
+                    .map(Some)
+                    .map_err(|_| anyhow::anyhow!("Enter a numeric VPN DNS address"));
+            }
+        };
+        Ok(Some((ip, 53).into()))
+    }
 }
 
 impl NetworkRoute {
@@ -57,6 +102,8 @@ pub(super) struct Editor {
     pub(super) saving: bool,
     pub(super) previewing: bool,
     pub(super) preview: Option<Vec<fero::FeedItem>>,
+    pub(super) dns_preset: DnsPreset,
+    pub(super) dns_menu: bool,
     category_menu: bool,
     pub(super) error: Option<String>,
 }
@@ -249,29 +296,33 @@ impl Desktop {
             .unwrap_or_default();
         self.open_editor(
             EditTarget::Transfer(id),
-            [
-                ("Category", "Category name", options.category),
-                ("Tags (comma-separated)", "Tag names", options.tags),
-                (
-                    "Download (KiB/s)",
-                    "0",
-                    speed_text(options.bandwidth.download),
-                ),
-                ("Upload (KiB/s)", "0", speed_text(options.bandwidth.upload)),
-                (
-                    "Stop at ratio",
-                    "Library default",
-                    options.seed_ratio.map(ratio_text).unwrap_or_default(),
-                ),
-            ],
+            transfer_fields(options),
             window,
             cx,
         );
     }
 
+    fn reset_transfer_options(&mut self, cx: &mut Context<Self>) {
+        if let Some(editor) = self.editor.as_mut()
+            && !editor.busy()
+            && matches!(editor.target, EditTarget::Transfer(_))
+        {
+            for ((_, field), (_, _, value)) in editor
+                .fields
+                .iter()
+                .zip(transfer_fields(Default::default()))
+            {
+                field.update(cx, |field, cx| field.set(value, cx));
+            }
+            editor.category_menu = false;
+            editor.error = None;
+            cx.notify();
+        }
+    }
+
     pub(super) fn network_editor(&self, cx: &mut Context<Self>) -> Editor {
         let network = &self.management.network;
-        Editor::new(
+        let mut editor = Editor::new(
             EditTarget::Network(NetworkRoute::from_settings(network)),
             [
                 (
@@ -294,7 +345,7 @@ impl Desktop {
                 ),
                 ("VPN interface", "utun3", network.vpn_interface.clone()),
                 (
-                    "VPN DNS server IP (optional)",
+                    "Custom DNS address",
                     "10.0.0.1",
                     network
                         .vpn_dns
@@ -303,7 +354,9 @@ impl Desktop {
                 ),
             ],
             cx,
-        )
+        );
+        editor.dns_preset = DnsPreset::from_address(network.vpn_dns);
+        editor
     }
 
     pub(super) fn edit_tracker(
@@ -388,6 +441,8 @@ impl Editor {
             saving: false,
             previewing: false,
             preview: None,
+            dns_preset: DnsPreset::None,
+            dns_menu: false,
             category_menu: false,
             error: None,
         }
@@ -463,18 +518,11 @@ impl Editor {
                             "Enter a VPN interface name or Windows adapter GUID"
                         );
                     }
-                    let vpn_dns = (*route == NetworkRoute::Vpn && !value(4).is_empty())
-                        .then(|| {
-                            value(4)
-                                .parse::<std::net::SocketAddr>()
-                                .or_else(|_| {
-                                    value(4)
-                                        .parse::<std::net::IpAddr>()
-                                        .map(|ip| (ip, 53).into())
-                                })
-                                .map_err(|_| anyhow::anyhow!("Enter a numeric VPN DNS address"))
-                        })
-                        .transpose()?;
+                    let vpn_dns = if *route == NetworkRoute::Vpn {
+                        editor.dns_preset.address(value(4))?
+                    } else {
+                        None
+                    };
                     ManagementEdit::Network(NetworkSettings {
                         listen_port,
                         connections,
@@ -528,6 +576,53 @@ impl Editor {
         {
             *previous = feed.url;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transfer_reset_fields_match_library_inheritance() {
+        let [category, tags, download, upload, goal] =
+            transfer_fields(TransferOptions::default()).map(|(_, _, value)| value);
+        assert!(category.is_empty() && tags.is_empty() && goal.is_empty());
+        assert_eq!(speed(&download).unwrap(), 0);
+        assert_eq!(speed(&upload).unwrap(), 0);
+        assert_eq!(
+            transfer_fields(TransferOptions {
+                seed_ratio: Some(0),
+                ..Default::default()
+            })[4]
+                .2,
+            "0"
+        );
+    }
+
+    #[test]
+    fn vpn_dns_presets_round_trip_existing_addresses() {
+        for (preset, address) in [
+            (DnsPreset::Vpn, Some("10.64.0.1:53")),
+            (DnsPreset::Quad9, Some("9.9.9.9:53")),
+            (DnsPreset::Cloudflare, Some("1.1.1.1:53")),
+            (DnsPreset::None, None),
+        ] {
+            let expected = address.map(|address| address.parse().unwrap());
+            assert_eq!(preset.address("ignored").unwrap(), expected);
+            assert_eq!(DnsPreset::from_address(expected), preset);
+        }
+        for (text, stored) in [
+            ("192.0.2.10", "192.0.2.10:53"),
+            ("[2001:db8::10]:5353", "[2001:db8::10]:5353"),
+            ("1.1.1.1:5353", "1.1.1.1:5353"),
+        ] {
+            let expected = Some(stored.parse().unwrap());
+            assert_eq!(DnsPreset::Custom.address(text).unwrap(), expected);
+            assert_eq!(DnsPreset::from_address(expected), DnsPreset::Custom);
+        }
+        assert!(DnsPreset::Custom.address("dns.example").is_err());
+        assert!(DnsPreset::Custom.address("").is_err());
     }
 }
 
@@ -699,6 +794,7 @@ impl Desktop {
                                     tag_palette,
                                     false,
                                 )
+                                .text_color(tag_palette.ink)
                                 .on_click(cx.listener(
                                     move |view, _, _, cx| {
                                         if let Some(editor) = &mut view.editor {
@@ -782,6 +878,24 @@ impl Desktop {
                             .justify_end()
                             .gap_2()
                             .pt_2()
+                            .when(matches!(editor.target, EditTarget::Transfer(_)), |el| {
+                                el.child(
+                                    quiet_button(
+                                        "management-reset",
+                                        "Reset to library defaults",
+                                        controls,
+                                    )
+                                    .mr_auto()
+                                    .when(
+                                        !editor.busy(),
+                                        |el| {
+                                            el.on_click(cx.listener(|view, _, _, cx| {
+                                                view.reset_transfer_options(cx)
+                                            }))
+                                        },
+                                    ),
+                                )
+                            })
                             .child(
                                 button("management-cancel", "Cancel", controls, false)
                                     .when(!editor.busy(), |el| {
@@ -898,7 +1012,7 @@ impl Desktop {
                     .gap_2()
                     .child(quiet("Stop at ratio", palette))
                     .child(ratio_track)
-                    .child(div().w(px(88.)).flex_none().child(self.input(
+                    .child(div().w(px(120.)).flex_none().child(self.input(
                         "management-ratio",
                         input,
                         palette,
@@ -1176,6 +1290,24 @@ fn speed(text: &str) -> anyhow::Result<i32> {
         "Enter a nonnegative speed cap in KiB/s"
     );
     Ok(value.round() as i32)
+}
+
+fn transfer_fields(options: TransferOptions) -> [(&'static str, &'static str, String); 5] {
+    [
+        ("Category", "Category name", options.category),
+        ("Tags (comma-separated)", "Tag names", options.tags),
+        (
+            "Download (KiB/s)",
+            "0",
+            speed_text(options.bandwidth.download),
+        ),
+        ("Upload (KiB/s)", "0", speed_text(options.bandwidth.upload)),
+        (
+            "Stop at ratio",
+            "Library default",
+            options.seed_ratio.map(ratio_text).unwrap_or_default(),
+        ),
+    ]
 }
 
 pub(super) fn speed_text(value: i32) -> String {

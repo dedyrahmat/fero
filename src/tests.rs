@@ -1834,7 +1834,9 @@ fn swarm_restart_and_reseed(format: TorrentFormat) -> Result<()> {
     download.engine.pin_mut().connect_local(id, seed_port)?;
     download.engine.pin_mut().connect_local(id, second_port)?;
     wait(|| {
-        let progress = download.snapshot().unwrap()[0].progress;
+        let snapshot = download.snapshot().unwrap();
+        let row = &snapshot[0];
+        let progress = row.progress;
         assert!(
             progress < 1.0,
             "The first session must finish only part of the download"
@@ -1844,6 +1846,9 @@ fn swarm_restart_and_reseed(format: TorrentFormat) -> Result<()> {
         progress > 0.05
             && pieces.have > 0
             && pieces.have < pieces.total
+            && row.seeds >= 2
+            && row.peers >= row.seeds
+            && row.known_peers >= row.peers
             && [seed_port, second_port].into_iter().all(|port| {
                 peers.iter().any(|peer| {
                     peer.endpoint == format!("127.0.0.1:{port}")
