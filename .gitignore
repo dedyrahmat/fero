@@ -3,3 +3,16 @@
 /dist/
 /graphify-out/
 .DS_Store
+Thumbs.db
+Desktop.ini
+
+# Local transfer state
+library.sqlite3
+library.sqlite3-wal
+library.sqlite3-shm
+library.sqlite3-journal
+*.fastresume
+
+# Editor backups
+*.swp
+*~
