@@ -1,0 +1,13 @@
+--- a/src/file.cpp
++++ b/src/file.cpp
+@@ -535,8 +535,8 @@
+ 			| S_IRGRP | S_IWGRP
+ 			| S_IROTH | S_IWOTH;
+ 
+-		if ((mode & aux::open_mode::executable))
+-			permissions |= S_IXGRP | S_IXOTH | S_IXUSR;
++		// Fero: a torrent cannot make a downloaded file executable.
++		(void)mode;
+ 
+ 		return permissions;
+ 	}

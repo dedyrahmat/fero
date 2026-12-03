@@ -8,19 +8,22 @@
  #include "libtorrent/aux_/session_udp_sockets.hpp"
  #include "libtorrent/aux_/socket_type.hpp"
  #include "libtorrent/aux_/torrent_peer.hpp"
-@@ -407,6 +408,7 @@
+@@ -407,6 +408,8 @@
  			void on_error(error_code const& ec) override;
  
  			void on_ip_change(error_code const& ec);
-+			void fetch_fero_feed(std::string url, fero_feed_handler handler);
++			void fetch_fero_feed(std::string url, std::string trusted_host, int redirects,
++				fero_feed_handler handler);
  			void reopen_listen_sockets(bool map_ports = true);
  			void reopen_network_sockets(reopen_network_flags_t options);
  
 --- /dev/null
 +++ b/include/libtorrent/fero_http.hpp
-@@ -0,0 +1,16 @@
+@@ -0,0 +1,18 @@
 +#ifndef FERO_LIBTORRENT_HTTP_HPP
 +#define FERO_LIBTORRENT_HTTP_HPP
++// Feed requests reach local addresses only through a local trusted host.
++#define FERO_LIBTORRENT_HTTP_POLICY 1
 +
 +#include "libtorrent/fwd.hpp"
 +#include "libtorrent/aux_/export.hpp"
@@ -31,34 +34,74 @@
 +namespace libtorrent {
 +using fero_feed_handler = std::function<void(std::string, std::vector<char>)>;
 +TORRENT_EXPORT void fero_fetch_feed(session_handle const& session, std::string url,
-+	fero_feed_handler handler);
++	std::string trusted_host, fero_feed_handler handler);
 +}
 +
 +#endif
 --- a/src/session_impl.cpp
 +++ b/src/session_impl.cpp
-@@ -82,6 +82,8 @@
+@@ -82,6 +82,11 @@
  #include "libtorrent/error.hpp"
  #include "libtorrent/aux_/platform_util.hpp"
  #include "libtorrent/aux_/bind_to_device.hpp"
 +#include "libtorrent/aux_/http_connection.hpp"
 +#include "libtorrent/aux_/parse_url.hpp"
++#include "libtorrent/aux_/http_parser.hpp"
++#include "libtorrent/aux_/ip_helpers.hpp"
++#include "libtorrent/aux_/string_util.hpp"
  #include "libtorrent/hex.hpp" // to_hex, from_hex
  #include "libtorrent/aux_/scope_end.hpp"
  #include "libtorrent/aux_/set_socket_buffer.hpp"
-@@ -1259,6 +1261,77 @@
+@@ -1259,6 +1264,150 @@
  	{ return p == 0 ? 1 : p; }
  }
  
-+	void session_impl::fetch_fero_feed(std::string url, fero_feed_handler handler)
++namespace {
++	// True for a name or numeric address that points at this computer or its network.
++	bool fero_local_name(std::string name)
++	{
++		for (auto& c : name) if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
++		if (!name.empty() && name.back() == '.') name.pop_back();
++		error_code error;
++		auto const ip = make_address(name, error);
++		if (!error) return !is_global(ip);
++		if (name.find('.') == std::string::npos) return true;
++		for (std::string const suffix : {".localhost", ".local", ".lan", ".home.arpa", ".internal"})
++			if (name.size() > suffix.size()
++				&& name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0)
++				return true;
++		return false;
++	}
++}
++
++	void session_impl::fetch_fero_feed(std::string url, std::string trusted_host, int const redirects,
++		fero_feed_handler handler)
 +	{
 +		if (m_paused || m_abort)
 +		{
 +			handler("The network route is unavailable", {});
 +			return;
 +		}
++		error_code parse_error;
++		auto const parts = parse_url_components(url, parse_error);
++		if (parse_error)
++		{
++			handler(parse_error.message(), {});
++			return;
++		}
++		bool const secure = string_equal_no_case(std::get<0>(parts), "https");
++		std::string const hostname = std::get<2>(parts);
++		// A public name never earns this, so its DNS records cannot grant local access.
++		bool const trusted = string_equal_no_case(hostname, trusted_host)
++			&& fero_local_name(trusted_host);
++		if (!trusted && fero_local_name(hostname))
++		{
++			handler("Fero blocked a feed request to a local address", {});
++			return;
++		}
 +		bool const strict_interface = m_settings.get_bool(settings_pack::fero_strict_interface);
-+		auto open = [this, url, handler = std::move(handler), strict_interface](
++		auto open = [this, url, trusted_host = std::move(trusted_host), redirects, secure, trusted,
++			handler = std::move(handler), strict_interface](
 +			error_code const& lookup_error, std::vector<address> const& addresses) mutable {
 +			if (m_paused || m_abort)
 +			{
@@ -86,10 +129,35 @@
 +				outgoing = bind_info_t{(*selected)->device,
 +					(*selected)->local_endpoint.address(), true};
 +			}
-+			auto const callback = [complete = std::move(handler)](error_code const& error,
-+				http_parser const& parser, span<char const> body, http_connection&) mutable {
-+				if (!complete) return;
-+				auto done = std::move(complete);
++			auto const pending = std::make_shared<fero_feed_handler>(std::move(handler));
++			auto const callback = [this, url, trusted_host, redirects, secure, pending](
++				error_code const& error, http_parser const& parser, span<char const> body,
++				http_connection&) {
++				if (!*pending) return;
++				auto done = std::move(*pending);
++				*pending = nullptr;
++				// Follow redirects here so every hop passes the same checks.
++				if (parser.header_finished() && is_redirect(parser.status_code()))
++				{
++					std::string const& location = parser.header("location");
++					if (location.empty() || redirects <= 0)
++					{
++						done("Feed redirect could not be followed", {});
++						return;
++					}
++					std::string const next = resolve_redirect_location(url, location);
++					error_code next_error;
++					auto const next_parts = parse_url_components(next, next_error);
++					bool const next_secure = string_equal_no_case(std::get<0>(next_parts), "https");
++					if (next_error || (!next_secure && (secure
++						|| !string_equal_no_case(std::get<0>(next_parts), "http"))))
++					{
++						done("Fero blocked an unsafe feed redirect", {});
++						return;
++					}
++					fetch_fero_feed(next, trusted_host, redirects - 1, std::move(done));
++					return;
++				}
 +				bool const closed_body = error == boost::asio::error::eof && parser.header_finished()
 +					&& parser.content_length() < 0 && !parser.chunked_encoding();
 +				if (error && !closed_body) done(error.message(), {});
@@ -97,15 +165,29 @@
 +					done("Feed returned HTTP " + std::to_string(parser.status_code()), {});
 +				else done({}, std::vector<char>(body.begin(), body.end()));
 +			};
++			http_filter_handler filter;
++			if (!trusted)
++			{
++				filter = [pending](http_connection&, std::vector<tcp::endpoint>& endpoints) {
++					endpoints.erase(std::remove_if(endpoints.begin(), endpoints.end(),
++						[](tcp::endpoint const& ep) { return !is_global(ep.address()); }),
++						endpoints.end());
++					if (!endpoints.empty() || !*pending) return;
++					// An empty list closes the connection without calling back.
++					auto done = std::move(*pending);
++					*pending = nullptr;
++					done("Fero blocked a feed request to a local address", {});
++				};
++			}
 +			auto connection = std::make_shared<http_connection>(m_io_context, m_host_resolver,
-+				callback, 4 * 1024 * 1024, http_connect_handler{}, http_filter_handler{},
++				callback, 4 * 1024 * 1024, http_connect_handler{}, std::move(filter),
 +				hostname_filter_handler{}
 +#if TORRENT_USE_SSL
 +				, &m_ssl_ctx
 +#endif
 +				);
 +			auto const configured_proxy = proxy();
-+			connection->get(url, seconds(15), &configured_proxy, 5,
++			connection->get(url, seconds(15), &configured_proxy, 0,
 +				m_settings.get_str(settings_pack::user_agent), outgoing,
 +				resolver_interface::abort_on_shutdown);
 +		};
@@ -114,23 +196,22 @@
 +			open({}, {});
 +			return;
 +		}
-+		error_code error;
-+		auto const parts = parse_url_components(url, error);
-+		if (error) open(error, {});
-+		else m_host_resolver.async_resolve(std::get<2>(parts), resolver_interface::abort_on_shutdown,
++		m_host_resolver.async_resolve(hostname, resolver_interface::abort_on_shutdown,
 +			std::move(open));
 +	}
 +
  	void session_impl::queue_tracker_request(tracker_request req
  		, std::weak_ptr<request_callback> c)
  	{
-@@ -7646,3 +7719,19 @@
+@@ -7645,4 +7794,22 @@
+ 		}
  		catch (std::exception const&) {}
  #endif // TORRENT_DISABLE_LOGGING
- }
++}
 +
 +namespace libtorrent {
-+void fero_fetch_feed(session_handle const& session, std::string url, fero_feed_handler handler)
++void fero_fetch_feed(session_handle const& session, std::string url, std::string trusted_host,
++	fero_feed_handler handler)
 +{
 +	auto impl = session.native_handle();
 +	if (!impl)
@@ -139,8 +220,9 @@
 +		return;
 +	}
 +	auto& context = impl->get_context();
-+	post(context, [impl = std::move(impl), url = std::move(url), handler = std::move(handler)]() mutable {
-+		impl->fetch_fero_feed(std::move(url), std::move(handler));
++	post(context, [impl = std::move(impl), url = std::move(url),
++		trusted_host = std::move(trusted_host), handler = std::move(handler)]() mutable {
++		impl->fetch_fero_feed(std::move(url), std::move(trusted_host), 5, std::move(handler));
 +	});
-+}
+ }
 +}

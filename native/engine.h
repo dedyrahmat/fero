@@ -58,7 +58,7 @@ public:
     void set_file_priority(int64_t id, uint32_t index, uint8_t priority);
     void set_limits(int64_t id, int32_t download, int32_t upload);
     void set_network_ready(bool ready);
-    std::unique_ptr<HttpRequest> request_feed(rust::Str url) const;
+    std::unique_ptr<HttpRequest> request_feed(rust::Str url, rust::Str trusted_host) const;
     rust::String vpn_status(rust::Str adapter_name, bool dns_configured);
     void suspend_for_network_restart();
     void clear_error(int64_t id);

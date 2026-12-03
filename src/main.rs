@@ -530,6 +530,9 @@ fn worker(
             next_web_retry = Instant::now() + Duration::from_secs(15);
         }
         rss.tick(&mut library, &preferences, events);
+        for notice in library.take_notices() {
+            let _ = events.send(Event::Error(notice));
+        }
         let mut transfers = library.snapshot()?;
         if !inspect_rows.is_empty() {
             library.refresh_row_pieces(&mut transfers, &inspect_rows)?;
@@ -623,7 +626,7 @@ fn web_action(
     let folder = preferences
         .download_folder()
         .context("Choose a default save folder in Settings")?;
-    library.add_prepared(&source, &folder, preferences.start_paused, &[])?;
+    library.add_unattended(&source, &folder, preferences.start_paused)?;
     Ok(Vec::new())
 }
 
@@ -729,6 +732,12 @@ fn run() -> Result<()> {
     let data_dir = data_dir()?;
     let open_directory = data_dir.join("open-requests");
     fs::create_dir_all(&open_directory)?;
+    // A folder the user picked may be shared on purpose, so leave its mode alone.
+    // The database inside it is restricted either way.
+    if std::env::var_os("FERO_DATA_DIR").is_none_or(|path| path.is_empty()) {
+        fero::make_private(&data_dir, true)?;
+    }
+    fero::make_private(&open_directory, true)?;
     let mut background_start = false;
     let mut sources = Vec::new();
     for argument in std::env::args_os().skip(1) {

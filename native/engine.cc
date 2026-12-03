@@ -169,16 +169,18 @@ HttpResponse HttpRequest::poll() {
     return {true, std::move(result)};
 }
 
-std::unique_ptr<HttpRequest> Engine::request_feed(rust::Str url) const {
-#ifdef FERO_LIBTORRENT_HTTP_HPP
+std::unique_ptr<HttpRequest> Engine::request_feed(rust::Str url, rust::Str trusted_host) const {
+#ifdef FERO_LIBTORRENT_HTTP_POLICY
     auto completion = std::make_shared<std::promise<FeedResponse>>();
     auto response = completion->get_future();
-    lt::fero_fetch_feed(session_, std::string(url), [completion](std::string error, std::vector<char> body) {
+    lt::fero_fetch_feed(session_, std::string(url), std::string(trusted_host),
+        [completion](std::string error, std::vector<char> body) {
         completion->set_value({std::move(error), std::move(body)});
     });
     return std::make_unique<HttpRequest>(std::move(response));
 #else
     (void)url;
+    (void)trusted_host;
     throw std::runtime_error("Feed fetching requires Fero's routed HTTP patch");
 #endif
 }
@@ -263,6 +265,37 @@ rust::Vec<TorrentHashes> Engine::library_hashes() const {
     return result;
 }
 
+// Resume data can come from an imported profile. libtorrent writes to its renamed
+// paths as given, so accept only paths that stay below the download folder.
+static bool contained_path(std::string const& path) {
+    if (path.empty() || path.find('\0') != std::string::npos || path.front() == '/' || path.front() == '\\'
+        || (path.size() > 1 && path[1] == ':')) return false;
+    std::size_t begin = 0;
+    while (begin <= path.size()) {
+        auto end = path.find_first_of("/\\", begin);
+        if (end == std::string::npos) end = path.size();
+        auto const part = path.substr(begin, end - begin);
+        // Windows drops trailing dots and spaces, so ".. " also names the parent.
+        if (part.size() > 1 && part.find_first_not_of(". ") == std::string::npos) return false;
+        begin = end + 1;
+    }
+    return true;
+}
+
+static void confine_resume_paths(lt::add_torrent_params& saved, bool reject) {
+    // Fero never moves part files. A saved value could point outside the save path.
+    saved.part_file_dir.clear();
+    for (auto entry = saved.renamed_files.begin(); entry != saved.renamed_files.end();) {
+        if (contained_path(entry->second)) {
+            ++entry;
+            continue;
+        }
+        if (reject) throw std::runtime_error("Resume data places a file outside the download folder");
+        // A saved transfer falls back to the torrent's own name for this file.
+        entry = saved.renamed_files.erase(entry);
+    }
+}
+
 bool Engine::add(int64_t id, rust::Slice<const uint8_t> source, rust::Str destination,
                 rust::Slice<const uint8_t> resume, rust::Slice<const uint32_t> skipped_files,
                 AddOptions options) {
@@ -274,6 +307,9 @@ bool Engine::add(int64_t id, rust::Slice<const uint8_t> source, rust::Str destin
         lt::error_code error;
         auto saved = lt::read_resume_data(bytes(resume), error);
         auto const& expected = params.info_hashes;
+        // Check before either branch below. An import stores these bytes unchanged,
+        // and the next launch loads every field from them.
+        if (!error) confine_resume_paths(saved, options.require_resume);
         if (!error
             && (!expected.has_v1() || saved.info_hashes.v1 == expected.v1)
             && (!expected.has_v2() || saved.info_hashes.v2 == expected.v2)) {

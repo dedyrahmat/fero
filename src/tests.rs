@@ -873,6 +873,21 @@ fn qbit_profile_preview_is_read_only_and_marks_missing_backup_files() -> Result<
 }
 
 #[test]
+fn qbit_database_cannot_supply_its_own_query() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let db = Connection::open(temp.path().join("torrents.db"))?;
+    db.execute_batch(
+        "CREATE VIEW torrents AS
+         SELECT 'a' AS torrent_id, '/' AS target_save_path, x'' AS libtorrent_resume_data;",
+    )?;
+    drop(db);
+    let library = Library::open_with_network(&temp.path().join("fero.sqlite3"), true)?;
+    let error = library.preview_qbittorrent(temp.path()).unwrap_err();
+    assert!(error.to_string().contains("not a table"), "{error:#}");
+    Ok(())
+}
+
+#[test]
 fn qbit_sqlite_mixed_profile_import_is_repeatable_and_read_only() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let profile = temp.path().join("qbit");
@@ -1154,6 +1169,81 @@ fn qbit_import_uses_existing_complete_content_and_rechecks_to_seed() -> Result<(
     let repeated = library.preview_qbittorrent(&profile)?;
     assert!(repeated.items[0].duplicate);
     Ok(())
+}
+
+#[test]
+fn qbit_import_rejects_resume_paths_outside_the_download_folder() -> Result<()> {
+    for unsafe_path in [
+        "/tmp/fero-escape",
+        "../escape",
+        "folder/../../escape",
+        "..\\escape",
+    ] {
+        let temp = tempfile::tempdir()?;
+        let backup = temp.path().join("BT_backup");
+        let download = temp.path().join("download");
+        fs::create_dir_all(&backup)?;
+        fs::create_dir(&download)?;
+        let (torrent, hash, _) = write_fixture(temp.path(), temp.path(), "payload.bin", 1024)?;
+        fs::copy(&torrent, backup.join("seed.torrent"))?;
+        let metainfo = fs::read(&torrent)?;
+        let info = metainfo
+            .strip_prefix(b"d4:info")
+            .and_then(|rest| rest.strip_suffix(b"e"))
+            .context("Fixture metainfo")?;
+        let mut resume = b"d11:file-format22:libtorrent resume file4:info".to_vec();
+        resume.extend_from_slice(info);
+        resume.extend_from_slice(b"9:info-hash20:");
+        for index in (0..hash.len()).step_by(2) {
+            resume.push(u8::from_str_radix(&hash[index..index + 2], 16)?);
+        }
+        resume.extend(format!("12:mapped_filesl{}:{unsafe_path}ee", unsafe_path.len()).bytes());
+        fs::write(backup.join("seed.fastresume"), &resume)?;
+        let database = temp.path().join("fero.sqlite3");
+        let mut library = Library::open_with_network(&database, true)?;
+        let preview = library.preview_qbittorrent(temp.path())?;
+        assert!(!preview.items[0].resume.is_empty());
+        let error = library
+            .import_qbittorrent(&preview, &[(0, download.clone())])
+            .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("outside the download folder"),
+            "{unsafe_path}: {error:#}"
+        );
+        assert!(library.snapshot()?.is_empty());
+
+        // A record saved by an earlier build must still open, without its rename.
+        let id = library.add_prepared(
+            &PreparedSource::from_torrent_bytes(fs::read(&torrent)?)?,
+            &download,
+            true,
+            &[],
+        )?;
+        library.db.execute(
+            "UPDATE transfers SET resume = ?1 WHERE id = ?2",
+            params![resume, id],
+        )?;
+        drop(library);
+        let mut library = Library::open_with_network(&database, true)?;
+        library.checkpoint()?;
+        let saved: Vec<u8> = library
+            .db
+            .query_row("SELECT resume FROM transfers", [], |row| row.get(0))?;
+        assert!(
+            !saved
+                .windows(unsafe_path.len())
+                .any(|window| window == unsafe_path.as_bytes()),
+            "{unsafe_path}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn oversized_resume_lengths_are_rejected_without_overflow() {
+    let huge = usize::MAX;
+    assert!(extract_torrent_from_resume(format!("d{huge}:x").as_bytes()).is_err());
+    assert!(extract_torrent_from_resume(format!("d4:infod{}:x", huge - 8).as_bytes()).is_err());
 }
 
 #[test]
@@ -1652,6 +1742,80 @@ fn watched_torrents_retry_failed_imports_and_stay_processed_across_restart() -> 
 }
 
 #[test]
+fn unattended_adds_never_start_over_existing_files() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let download = root.join("download");
+    fs::create_dir(&download)?;
+    let (torrent, hash, _) = write_fixture(root, root, "notes.bin", 16 * 1024)?;
+    fs::write(download.join("notes.bin"), b"keep me")?;
+    let mut library = Library::open_with_network(&root.join("library.sqlite3"), true)?;
+    let source = PreparedSource::new(&Source::File(torrent))?;
+    let id = library.add_unattended(&source, &download, false)?;
+    let rows = library.snapshot()?;
+    assert!(rows[0].paused);
+    assert_eq!(fs::read(download.join("notes.bin"))?, b"keep me");
+    assert!(library.take_notices()[0].contains("notes.bin"));
+    library.remove(id, false)?;
+
+    // A magnet has no file list yet, so it downloads into its own folder.
+    let magnet = PreparedSource::new(&Source::Magnet(format!("magnet:?xt=urn:btih:{hash}")))?;
+    library.add_unattended(&magnet, &download, false)?;
+    let folder = download.join(format!("fero-{}", &hash[..12]));
+    assert_eq!(library.snapshot()?[0].destination, folder.to_str().unwrap());
+    assert!(folder.is_dir());
+    assert!(library.take_notices().is_empty());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn library_database_is_readable_only_by_its_owner() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("library.sqlite3");
+    let mode =
+        |path: &Path| -> Result<u32> { Ok(fs::metadata(path)?.permissions().mode() & 0o777) };
+    drop(Library::open_with_network(&path, true)?);
+    assert_eq!(mode(&path)?, 0o600);
+    // A library from an earlier build is tightened when it opens.
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644))?;
+    drop(Library::open_with_network(&path, true)?);
+    assert_eq!(mode(&path)?, 0o600);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn watch_folders_skip_pipes_devices_and_oversized_files() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let watch = root.join("watch");
+    fs::create_dir(&watch)?;
+    ensure!(
+        std::process::Command::new("mkfifo")
+            .arg(watch.join("pipe.torrent"))
+            .status()?
+            .success(),
+        "mkfifo failed"
+    );
+    std::os::unix::fs::symlink("/dev/zero", watch.join("device.torrent"))?;
+    fs::File::create(watch.join("huge.torrent"))?.set_len(8 << 30)?;
+    assert!(read_limited(&watch.join("pipe.torrent"), 16).is_err());
+    assert!(read_limited(&watch.join("device.torrent"), 16).is_err());
+    assert!(read_limited(&watch.join("huge.torrent"), 16).is_err());
+
+    let mut library = Library::open_with_network(&root.join("library.sqlite3"), true)?;
+    library.set_watch_folders(vec![watch])?;
+    let started = Instant::now();
+    library.scan_watch_folders(Some(root), true);
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(library.snapshot()?.is_empty());
+    Ok(())
+}
+
+#[test]
 fn rss_rules_preview_and_commit_processed_entries_with_the_transfer() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let root = temp.path();
@@ -1729,6 +1893,163 @@ fn rss_rules_preview_and_commit_processed_entries_with_the_transfer() -> Result<
     );
     assert!(library.feed_item_processed(&feed.url, &new_items[0])?);
     assert!(library.snapshot()?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn subscriptions_and_torrent_links_require_https_off_this_computer() -> Result<()> {
+    let subscription = |url: &str| Subscription {
+        url: url.into(),
+        include: String::new(),
+        exclude: String::new(),
+    };
+    for url in [
+        "https://example.com/feed.xml",
+        "http://localhost:9117/feed",
+        "http://127.0.0.1/feed",
+        "http://[::1]/feed",
+    ] {
+        assert!(subscription(url).validate().is_ok(), "{url}");
+    }
+    for url in ["http://example.com/feed.xml", "http://192.168.1.5/feed"] {
+        assert!(subscription(url).validate().is_err(), "{url}");
+    }
+    let items = subscription("https://example.com/feed.xml").matches(
+        br#"<rss><channel>
+        <item><title>Plain</title><enclosure url="http://example.com/a.torrent"/></item>
+        <item><title>Secure</title><enclosure url="https://example.com/b.torrent"/></item>
+        </channel></rss>"#,
+    )?;
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].title, "Secure");
+    Ok(())
+}
+
+#[test]
+fn a_scan_imports_a_bounded_number_and_a_new_feed_skips_its_backlog() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let mut library = Library::open_with_network(&temp.path().join("library.sqlite3"), true)?;
+    let feed = Subscription {
+        url: "https://example.com/feed.xml".into(),
+        include: String::new(),
+        exclude: String::new(),
+    };
+    let scan = |range: std::ops::Range<u32>| {
+        let items: String = range
+            .map(|n| {
+                format!("<item><title>{n}</title><link>magnet:?xt=urn:btih:{n:040x}</link></item>")
+            })
+            .collect();
+        feed.matches(format!("<rss><channel>{items}</channel></rss>").as_bytes())
+    };
+    let titles =
+        |items: Vec<FeedItem>| items.into_iter().map(|item| item.title).collect::<Vec<_>>();
+    let first = titles(library.plan_feed_imports(&feed.url, scan(0..25)?)?);
+    assert_eq!(first.len(), 10);
+    assert_eq!((first[0].as_str(), first[9].as_str()), ("9", "0"));
+    // The ten newest still wait for import. The older fifteen never return.
+    let again = titles(library.plan_feed_imports(&feed.url, scan(0..25)?)?);
+    assert_eq!(again, first);
+    // Later scans defer what exceeds the limit instead of dropping it.
+    let later = library.plan_feed_imports(&feed.url, scan(100..130)?)?;
+    assert_eq!(later.len(), 10);
+    assert_eq!(
+        library
+            .db
+            .query_row("SELECT count(*) FROM processed_feed_items", [], |row| row
+                .get::<_, i64>(
+                0
+            ))?,
+        15
+    );
+    Ok(())
+}
+
+#[cfg(fero_routed_http)]
+#[test]
+fn feed_requests_cannot_reach_local_addresses_through_links_or_redirects() -> Result<()> {
+    use std::net::TcpListener;
+
+    let temp = tempfile::tempdir()?;
+    let mut library = Library::open_with_network(&temp.path().join("library.sqlite3"), true)?;
+    let http = TcpListener::bind("127.0.0.1:0")?;
+    http.set_nonblocking(true)?;
+    let address = http.local_addr()?;
+    let fetch = |library: &mut Library, url: &str, subscription: &str| -> Result<Vec<u8>> {
+        let mut request = library.request_feed(url, subscription)?;
+        let mut body = None;
+        let mut failure = None;
+        wait(|| match request.poll() {
+            Ok(Some(bytes)) => {
+                body = Some(bytes);
+                true
+            }
+            Ok(None) => false,
+            Err(error) => {
+                failure = Some(error);
+                true
+            }
+        });
+        match failure {
+            Some(error) => Err(error),
+            None => body.context("Missing response"),
+        }
+    };
+
+    // A public subscription cannot link to this computer.
+    let local = format!("http://{address}/private");
+    let error = fetch(&mut library, &local, "https://example.com/feed.xml").unwrap_err();
+    assert!(error.to_string().contains("blocked"), "{error:#}");
+    assert_eq!(http.accept().unwrap_err().kind(), io::ErrorKind::WouldBlock);
+
+    // A local subscription stays on its own host across redirects.
+    let serve = |listener: TcpListener, replies: Vec<String>| {
+        thread::spawn(move || -> Result<()> {
+            for reply in replies {
+                let mut connection = None;
+                wait(|| match listener.accept() {
+                    Ok((stream, _)) => {
+                        connection = Some(stream);
+                        true
+                    }
+                    Err(_) => false,
+                });
+                let mut stream = connection.context("Feed connection")?;
+                stream.set_nonblocking(false)?;
+                read_http_request(&mut stream)?;
+                io::Write::write_all(&mut stream, reply.as_bytes())?;
+            }
+            Ok(())
+        })
+    };
+    let redirect = |to: String| {
+        format!(
+            "HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        )
+    };
+    let ok = "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\ndone";
+    let server = serve(
+        http.try_clone()?,
+        vec![
+            redirect("/next".into()),
+            ok.into(),
+            redirect(format!("http://localhost:{}/other", address.port())),
+        ],
+    );
+    assert_eq!(fetch(&mut library, &local, &local)?, b"done");
+    let error = fetch(&mut library, &local, &local).unwrap_err();
+    assert!(error.to_string().contains("blocked"), "{error:#}");
+    server.join().unwrap()?;
+
+    // "127.1" passes the name check, so only the resolved address can stop it.
+    let server = serve(
+        http.try_clone()?,
+        vec![redirect(format!("http://127.1:{}/other", address.port()))],
+    );
+    let error = fetch(&mut library, &local, &local).unwrap_err();
+    assert!(error.to_string().contains("blocked"), "{error:#}");
+    server.join().unwrap()?;
+    assert_eq!(http.accept().unwrap_err().kind(), io::ErrorKind::WouldBlock);
     Ok(())
 }
 
@@ -1867,6 +2188,58 @@ fn swarm_metainfo(format: TorrentFormat, name: &str, files: &[(&str, &[u8])]) ->
     }
     metainfo.push(b'e');
     (metainfo, link)
+}
+
+#[cfg(unix)]
+#[test]
+fn finished_downloads_are_not_executable_and_carry_the_quarantine_mark() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let seed_dir = root.join("seed");
+    let download_dir = root.join("download");
+    fs::create_dir(&seed_dir)?;
+    fs::create_dir(&download_dir)?;
+    let (torrent, _, payload) = write_fixture(root, &seed_dir, "tool", 64 * 1024)?;
+    // Ask for the executable attribute, as a torrent publisher can.
+    let mut metainfo = fs::read(&torrent)?;
+    let at = b"d4:infod".len();
+    metainfo.splice(at..at, b"4:attr1:x".iter().copied());
+    fs::write(&torrent, metainfo)?;
+
+    let mut seed = Library::open_with_network(&root.join("seed.sqlite3"), true)?;
+    seed.add(Source::File(torrent.clone()), &seed_dir)?;
+    wait(|| seed.snapshot().unwrap()[0].state == "Seeding");
+    let mut library = Library::open_with_network(&root.join("library.sqlite3"), true)?;
+    let id = library.add(Source::File(torrent), &download_dir)?;
+    library
+        .engine
+        .pin_mut()
+        .connect_local(id, seed.engine.listen_port())?;
+    wait(|| library.snapshot().unwrap()[0].finished);
+    library.checkpoint()?;
+
+    let file = download_dir.join("tool");
+    assert_eq!(fs::read(&file)?, payload);
+    assert_eq!(fs::metadata(&file)?.permissions().mode() & 0o111, 0);
+    #[cfg(target_os = "macos")]
+    {
+        let quarantined = |path: &Path| -> Result<bool> {
+            Ok(std::process::Command::new("xattr")
+                .args(["-p", "com.apple.quarantine"])
+                .arg(path)
+                .output()?
+                .status
+                .success())
+        };
+        wait(|| {
+            library.snapshot().unwrap();
+            quarantined(&file).unwrap()
+        });
+        assert!(!quarantined(&seed_dir.join("tool"))?);
+    }
+    Ok(())
 }
 
 #[test]

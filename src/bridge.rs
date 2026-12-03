@@ -119,7 +119,11 @@ pub(crate) mod ffi {
         fn new_engine(options: &EngineOptions) -> Result<UniquePtr<Engine>>;
         fn set_network_ready(self: Pin<&mut Engine>, ready: bool) -> Result<()>;
         type HttpRequest;
-        fn request_feed(self: &Engine, url: &str) -> Result<UniquePtr<HttpRequest>>;
+        fn request_feed(
+            self: &Engine,
+            url: &str,
+            trusted_host: &str,
+        ) -> Result<UniquePtr<HttpRequest>>;
         fn poll(self: Pin<&mut HttpRequest>) -> Result<HttpResponse>;
         fn vpn_status(
             self: Pin<&mut Engine>,

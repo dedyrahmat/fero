@@ -92,7 +92,9 @@ fn embed_windows_icon() {
 
 fn detect_strict_interface(include_paths: &[std::path::PathBuf]) {
     for directory in include_paths {
-        if directory.join("libtorrent/fero_http.hpp").is_file() {
+        if std::fs::read_to_string(directory.join("libtorrent/fero_http.hpp"))
+            .is_ok_and(|header| header.contains("#define FERO_LIBTORRENT_HTTP_POLICY 1"))
+        {
             println!("cargo:rustc-cfg=fero_routed_http");
         }
         let settings = directory.join("libtorrent/settings_pack.hpp");

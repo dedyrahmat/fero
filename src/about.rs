@@ -45,7 +45,7 @@ pub const NOTICES: &[(&str, &str)] = &[
     ),
     (
         "c-ares · MIT",
-        include_str!("../docs/licenses/c-ares-1.34.8.txt"),
+        include_str!("../docs/licenses/c-ares-1.34.9.txt"),
     ),
     (
         "rustls · Apache 2.0, ISC, or MIT",

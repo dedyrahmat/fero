@@ -68,6 +68,19 @@ impl NetworkChoice {
     }
 }
 
+fn settings_sidebar_width(width: Pixels) -> Pixels {
+    px(if width >= px(1220.) { 300. } else { 248. })
+}
+
+fn settings_form_width(window: &Window) -> Pixels {
+    let width = window.viewport_size().width;
+    if narrow_settings(window) {
+        width - px(72.)
+    } else {
+        (width - settings_sidebar_width(width) - px(80.)).min(px(840.)) - px(40.)
+    }
+}
+
 fn narrow_settings(window: &Window) -> bool {
     window.viewport_size().width < px(732.)
 }
@@ -169,6 +182,7 @@ impl Desktop {
             if section == SettingsSection::Network {
                 self.send(Command::InspectNetwork(true), cx);
             } else {
+                self.web_password = None;
                 self.close_network_choices(cx);
             }
         }
@@ -298,11 +312,7 @@ impl Desktop {
             .flex_col()
             .flex_none()
             .min_h_0()
-            .w(px(if window.viewport_size().width >= px(1220.) {
-                300.
-            } else {
-                248.
-            }))
+            .w(settings_sidebar_width(window.viewport_size().width))
             .gap_4()
             .px_3()
             .pt(px(25.))
@@ -405,14 +415,18 @@ impl Desktop {
                                             .flex_none(),
                                     )
                                 })
-                                .child(self.heading(
-                                    section.map_or("Settings", SettingsSection::label),
-                                    if narrow {
-                                        24.
-                                    } else {
-                                        heading_size(width, 32.)
-                                    },
-                                ))
+                                .child(
+                                    self.heading(
+                                        section.map_or("Settings", SettingsSection::label),
+                                        if narrow {
+                                            24.
+                                        } else {
+                                            heading_size(width, 32.)
+                                        },
+                                    )
+                                    .min_w_0()
+                                    .when(narrow && section.is_some(), |el| el.flex_1()),
+                                )
                                 .when(narrow && section.is_some(), |el| {
                                     el.child(
                                         self.back_settings_button("Settings", true, palette, cx)
@@ -512,7 +526,11 @@ impl Desktop {
         let palettes =
             div()
                 .grid()
-                .grid_cols(if narrow_settings(window) { 2 } else { 4 })
+                .grid_cols(if settings_form_width(window) >= px(620.) {
+                    4
+                } else {
+                    2
+                })
                 .gap_2()
                 .children(
                     [
@@ -615,8 +633,12 @@ impl Desktop {
             .child(
                 div()
                     .grid()
-                    .grid_cols(if narrow_settings(window) { 1 } else { 2 })
-                    .gap(px(24.))
+                    .grid_cols(if settings_form_width(window) >= px(560.) {
+                        2
+                    } else {
+                        1
+                    })
+                    .gap(px(if narrow_settings(window) { 12. } else { 24. }))
                     .child(
                         settings_card(palette)
                             .child(settings_heading("list-minus", "Row spacing", palette))
@@ -927,10 +949,11 @@ impl Desktop {
                 div()
                     .flex()
                     .flex_col()
+                    .justify_end()
                     .gap_1()
                     .min_w_0()
                     .text_size(px(13.))
-                    .child(*label)
+                    .child(div().line_height(px(18.)).child(*label))
                     .child(
                         self.input(
                             ("settings-input", form as usize * 8 + index),
@@ -991,7 +1014,7 @@ impl Desktop {
     }
 
     fn transfer_limits(&self, palette: Palette, window: &Window, cx: &Context<Self>) -> Div {
-        let columns = if window.viewport_size().width >= px(1180.) {
+        let columns = if settings_form_width(window) >= px(740.) {
             5
         } else {
             2
@@ -1014,7 +1037,7 @@ impl Desktop {
                     .justify_between()
                     .gap_2()
                     .child(quiet(
-                        "Set 0 for unlimited, or to turn off the ratio goal.",
+                        "Enter 0 for unlimited, or to turn off the ratio goal.",
                         palette,
                     ))
                     .child(self.settings_save(SettingsForm::Limits, "Save limits", palette, cx)),
@@ -1032,10 +1055,6 @@ impl Desktop {
             Some(EditTarget::Network(route)) => *route,
             _ => NetworkRoute::from_settings(saved),
         };
-        let fields: Vec<_> = [2, 0, 1]
-            .into_iter()
-            .filter(|&i| route.shows_field(i))
-            .collect();
         let busy = editor.is_none_or(Editor::busy);
         div().flex().flex_col().gap(px(20.))
             .child(quiet("How Fero reaches peers, trackers and feeds, and whether a browser on your network can control it.", palette).max_w(px(540.)))
@@ -1059,11 +1078,13 @@ impl Desktop {
                                 }
                             })))
                     })))
+                .when(route == NetworkRoute::Socks5, |el| el
+                    .child(self.settings_fields(form, &[2], 1, palette, window, cx)))
                 .when(route == NetworkRoute::Vpn, |el| el
                     .child(self.settings_fields(form, &[3], 1, palette, window, cx))
-                    .child(self.network_choice(NetworkChoice::Vpn, palette, cx)))
-                .child(self.settings_fields(form, &fields, if window.viewport_size().width >= px(1110.) { fields.len() as u16 } else { 2 }, palette, window, cx))
-                .when(route == NetworkRoute::Vpn, |el| el.children(editor.map(|editor| self.vpn_dns_settings(editor, palette, window, cx))))
+                    .child(self.network_choice(NetworkChoice::Vpn, palette, cx))
+                    .children(editor.map(|editor| self.vpn_dns_settings(editor, palette, window, cx))))
+                .child(self.settings_fields(form, &[0, 1], 2, palette, window, cx))
                 .when_some(self.management.network_problem.as_ref(), |el, error| el.child(quiet(error.clone(), palette).text_color(palette.danger)))
                 .child(div().flex().flex_wrap().items_center().justify_between().gap_2()
                     .child(quiet("Fero pauses transfers instead of falling back if the selected route becomes unavailable. Port 0 is automatic.", palette).max_w_full())
@@ -1193,23 +1214,31 @@ impl Desktop {
                                         }
                                     )
                                 };
-                                button((control_id, row), label, controls, false)
-                                    .when(active == value, |el| el.bg(palette.select))
-                                    .when(controls.interactive, |el| {
-                                        el.on_click(cx.listener(move |view, _, _, cx| {
-                                            if let Some(editor) = view.settings_forms[form as usize]
-                                                .as_mut()
-                                                .filter(|editor| !editor.busy())
-                                            {
-                                                editor.fields[index].1.update(cx, |field, cx| {
-                                                    field.set(value.clone(), cx)
-                                                });
-                                                editor.error = None;
-                                                view.network_choices_open = None;
-                                                cx.notify();
-                                            }
-                                        }))
-                                    })
+                                button(
+                                    (control_id, row),
+                                    div().min_w_0().truncate().child(label.clone()),
+                                    controls,
+                                    false,
+                                )
+                                .max_w_full()
+                                .min_w_0()
+                                .tooltip(make_tooltip(label, palette))
+                                .when(active == value, |el| el.bg(palette.select))
+                                .when(controls.interactive, |el| {
+                                    el.on_click(cx.listener(move |view, _, _, cx| {
+                                        if let Some(editor) = view.settings_forms[form as usize]
+                                            .as_mut()
+                                            .filter(|editor| !editor.busy())
+                                        {
+                                            editor.fields[index].1.update(cx, |field, cx| {
+                                                field.set(value.clone(), cx)
+                                            });
+                                            editor.error = None;
+                                            view.network_choices_open = None;
+                                            cx.notify();
+                                        }
+                                    }))
+                                })
                             },
                         )),
                 )
@@ -1698,27 +1727,32 @@ impl Desktop {
                     .gap_2()
                     .min_w_0()
                     .flex_1()
-                    .child(
-                        div()
-                            .w(px(if wide { 28. } else { 142. }))
-                            .flex_none()
-                            .children(available.then(|| {
-                                checkbox(
-                                    ("migration-select", index),
-                                    if wide { "" } else { "Import this transfer" },
-                                    self.migration_selected.contains(&index),
-                                    palette,
-                                )
-                                .when(palette.interactive, |el| {
-                                    el.on_click(cx.listener(move |view, _, _, cx| {
-                                        if !view.migration_selected.remove(&index) {
-                                            view.migration_selected.insert(index);
-                                        }
-                                        cx.notify();
-                                    }))
-                                })
-                            })),
-                    )
+                    .when(wide || available, |el| {
+                        el.child(
+                            div()
+                                .w(px(if wide { 28. } else { 142. }))
+                                .flex_none()
+                                .children(available.then(|| {
+                                    checkbox(
+                                        ("migration-select", index),
+                                        if wide { "" } else { "Import this transfer" },
+                                        self.migration_selected.contains(&index),
+                                        palette,
+                                    )
+                                    .when(
+                                        palette.interactive,
+                                        |el| {
+                                            el.on_click(cx.listener(move |view, _, _, cx| {
+                                                if !view.migration_selected.remove(&index) {
+                                                    view.migration_selected.insert(index);
+                                                }
+                                                cx.notify();
+                                            }))
+                                        },
+                                    )
+                                })),
+                        )
+                    })
                     .child(
                         div()
                             .flex_1()
@@ -1735,18 +1769,20 @@ impl Desktop {
                             }),
                     ),
             )
-            .child(
-                quiet(
-                    if item.category.is_empty() {
-                        "—".into()
-                    } else {
-                        item.category.clone()
-                    },
-                    palette,
+            .when(wide || !item.category.is_empty(), |el| {
+                el.child(
+                    quiet(
+                        if item.category.is_empty() {
+                            "—".into()
+                        } else {
+                            item.category.clone()
+                        },
+                        palette,
+                    )
+                    .when(wide, |el| el.w(relative(0.14)).flex_none())
+                    .truncate(),
                 )
-                .when(wide, |el| el.w(relative(0.14)).flex_none())
-                .truncate(),
-            )
+            })
             .child(
                 div()
                     .min_w_0()
@@ -2003,7 +2039,7 @@ impl Desktop {
             .child(self.settings_fields(
                 SettingsForm::Schedule,
                 &[0, 1, 2, 3],
-                if window.viewport_size().width >= px(1080.) {
+                if settings_form_width(window) >= px(740.) {
                     4
                 } else {
                     2
@@ -2013,13 +2049,14 @@ impl Desktop {
                 cx,
             ))
             .child(quiet(
-                "Use local times (HH:MM). Overnight windows carry into the next day.",
+                "Use local times (HH:MM). Overnight windows carry into the next day. Enter 0 for an unlimited cap.",
                 palette,
             ))
             .child(
                 div()
                     .flex()
                     .flex_wrap()
+                    .justify_end()
                     .gap_2()
                     .child(self.settings_save(SettingsForm::Schedule, "Save schedule", palette, cx))
                     .when(self.management.bandwidth_schedule.is_some(), |el| {

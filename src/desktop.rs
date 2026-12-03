@@ -918,6 +918,7 @@ impl Desktop {
                     match result {
                         Ok(id) => {
                             self.settings = false;
+                            self.web_password = None;
                             self.inspector_tab = InspectorTab::Overview;
                             self.inspector_open = true;
                             self.inspector_scroll.set_offset(gpui::Point::default());
@@ -1524,6 +1525,7 @@ impl Desktop {
             return;
         }
         self.settings = open;
+        self.web_password = None;
         if !open {
             self.default_folder_space = SpaceCheck::default();
             self.close_network_choices(cx);
@@ -1779,9 +1781,9 @@ impl Desktop {
                                         if self.management.network_problem.is_some() {
                                             "Route unavailable".into()
                                         } else if route.listen_port == 0 {
-                                            "Route active · Auto port".into()
+                                            "Automatic port".into()
                                         } else {
-                                            format!("Route active · port {}", route.listen_port)
+                                            format!("Port {}", route.listen_port)
                                         },
                                         palette,
                                     )
@@ -2427,7 +2429,7 @@ impl Desktop {
                                 .flex_col()
                                 .flex_none()
                                 .w(px(ROW_RATE_WIDTH))
-                                .when(width >= px(640.), |el| el.items_end())
+                                .items_end()
                                 .font_family(MONO_FONT)
                                 .text_size(px(11.))
                                 .line_height(px(16.))
@@ -2634,10 +2636,11 @@ impl Desktop {
                 .child(
                     div()
                         .flex()
+                        .flex_wrap()
                         .items_end()
                         .justify_between()
                         .gap_2()
-                        .child(self.heading(percent(row), 36.))
+                        .child(self.heading(percent(row), 36.).flex_none())
                         .child(
                             quiet(
                                 if row.wanted > 0 {
@@ -2786,6 +2789,8 @@ impl Desktop {
                                         .border_color(palette.line)
                                         .font_family(MONO_FONT)
                                         .text_size(px(11.))
+                                        .min_w_0()
+                                        .truncate()
                                         .child(row.destination.clone()),
                                 ),
                         ),
@@ -2940,7 +2945,7 @@ impl Desktop {
             },
             _ => return quiet("Loading peers…", palette),
         };
-        let columns = width >= px(340.);
+        let columns = width >= px(420.);
         let rates = |download: String, upload: String| {
             div()
                 .flex()
@@ -3000,7 +3005,7 @@ impl Desktop {
                         .child(cell("ADDRESS".into(), false))
                         .child(cell("CLIENT".into(), false))
                         .child(cell("FLAGS".into(), true))
-                        .child(cell("LINK · PROGRESS".into(), false))
+                        .child(cell("LINK".into(), false))
                         .child(rates("DOWN".into(), "UP".into())),
                 )
             })
@@ -3057,24 +3062,22 @@ impl Desktop {
                                 ),
                         )
                     })
-                    .when(columns, |el| el.justify_between())
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .flex_wrap()
-                            .gap_1()
-                            .child(quiet(peer.encryption.clone(), palette).text_xs())
-                            .when(peer.progress_ppm >= 0, |el| {
-                                el.child(
-                                    quiet(
-                                        format!("{:.0}%", f64::from(peer.progress_ppm) / 10_000.),
-                                        palette,
-                                    )
-                                    .text_xs(),
-                                )
-                            }),
-                    )
+                    .child({
+                        let link = if peer.progress_ppm >= 0 {
+                            format!(
+                                "{} · {:.0}%",
+                                peer.encryption,
+                                f64::from(peer.progress_ppm) / 10_000.
+                            )
+                        } else {
+                            peer.encryption.clone()
+                        };
+                        if columns {
+                            cell(link, false)
+                        } else {
+                            quiet(link, palette).text_xs()
+                        }
+                    })
                     .child(rates(
                         if columns {
                             rate(peer.download_rate.into())
@@ -3717,11 +3720,12 @@ impl Desktop {
                 .child(
                     div()
                         .when(has_file, |el| el.flex_1())
+                        .when(!has_file, |el| el.w_full())
                         .min_w_0()
                         .child(
                             div()
                                 .text_sm()
-                                .truncate()
+                                .when(has_file, |el| el.truncate())
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(filename),
                         )
@@ -4408,7 +4412,12 @@ impl Desktop {
             )
             .when(!read_only, |el| el.child(field.clone()))
             .when(read_only, |el| {
-                el.child(div().truncate().child(field.read(cx).text.clone()))
+                el.child(
+                    div()
+                        .line_height(px(22.))
+                        .truncate()
+                        .child(field.read(cx).text.clone()),
+                )
             })
     }
 
@@ -5107,11 +5116,22 @@ fn absolute_folder(text: &str) -> Option<PathBuf> {
 fn detail(label: &'static str, value: String, palette: Palette) -> Div {
     div()
         .flex()
-        .justify_between()
+        .items_baseline()
+        .min_w_0()
         .gap_2()
         .text_sm()
-        .child(div().text_color(palette.quiet).child(label))
-        .child(div().text_right().font_family(MONO_FONT).child(value))
+        .child(div().flex_none().text_color(palette.quiet).child(label))
+        .child(
+            div()
+                .id(label)
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_right()
+                .font_family(MONO_FONT)
+                .tooltip(make_tooltip(value.clone(), palette))
+                .child(value),
+        )
 }
 
 fn progress(row: &Transfer, height: f32, palette: Palette, segmented: bool) -> ProgressTrack {

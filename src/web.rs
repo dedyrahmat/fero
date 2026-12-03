@@ -10,17 +10,19 @@ use hyper::{
     server::conn::http1,
     service::service_fn,
 };
-use hyper_util::rt::TokioIo;
+use hyper_util::rt::{TokioIo, TokioTimer};
 use ring::{digest, rand};
 use rusqlite::{Connection, OptionalExtension, params};
-use rustls::ServerConfig;
+use rustls::{
+    ServerConfig,
+    pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject},
+};
 use std::{
+    collections::HashMap,
     convert::Infallible,
-    fs::File,
-    io::BufReader,
     net::{IpAddr, SocketAddr, TcpListener},
     path::PathBuf,
-    sync::{Arc, RwLock, mpsc::Sender},
+    sync::{Arc, Mutex, RwLock, mpsc::Sender},
     thread,
     time::Duration,
 };
@@ -30,6 +32,39 @@ use tokio_rustls::TlsAcceptor;
 
 const MAX_TORRENT: usize = 10_000_000;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+/// A client that has not finished TLS or its request headers by then is dropped.
+const OPENING_TIMEOUT: Duration = Duration::from_secs(5);
+const MAX_CONNECTIONS: usize = 64;
+const MAX_CONNECTIONS_PER_ADDRESS: usize = 8;
+
+/// Counts open connections by client address, so one device cannot take them all.
+#[derive(Clone, Default)]
+struct Clients(Arc<Mutex<HashMap<IpAddr, usize>>>);
+
+struct ClientSlot(Clients, IpAddr);
+
+impl Clients {
+    fn enter(&self, address: IpAddr) -> Option<ClientSlot> {
+        let mut open = self.0.lock().expect("LAN client lock");
+        let count = open.entry(address).or_default();
+        (*count < MAX_CONNECTIONS_PER_ADDRESS).then(|| {
+            *count += 1;
+            ClientSlot(self.clone(), address)
+        })
+    }
+}
+
+impl Drop for ClientSlot {
+    fn drop(&mut self) {
+        let mut open = self.0.0.lock().expect("LAN client lock");
+        if let Some(count) = open.get_mut(&self.1) {
+            *count -= 1;
+            if *count == 0 {
+                open.remove(&self.1);
+            }
+        }
+    }
+}
 
 #[derive(Clone)]
 pub struct WebSettings {
@@ -52,14 +87,12 @@ impl WebSettings {
             is_lan_ip(self.address.ip()) && self.address.port() != 0,
             "Enter a private LAN IP address and port"
         );
-        let mut certificate =
-            BufReader::new(File::open(&self.certificate).context("Open TLS certificate")?);
-        let certificates =
-            rustls_pemfile::certs(&mut certificate).collect::<std::io::Result<_>>()?;
-        let mut private_key =
-            BufReader::new(File::open(&self.private_key).context("Open TLS private key")?);
-        let key = rustls_pemfile::private_key(&mut private_key)?
-            .context("No supported key in the PEM file")?;
+        let certificates = CertificateDer::pem_file_iter(&self.certificate)
+            .context("Open TLS certificate")?
+            .collect::<Result<Vec<_>, _>>()
+            .context("Read TLS certificate")?;
+        let key = PrivateKeyDer::from_pem_file(&self.private_key)
+            .context("Read a supported TLS private key")?;
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         Ok(Arc::new(
             ServerConfig::builder_with_provider(provider)
@@ -270,7 +303,8 @@ impl Server {
         let (shutdown, mut stop) = oneshot::channel();
         let thread = thread::Builder::new().name("fero-https".into()).spawn(move || {
             runtime.block_on(async {
-                let permits = Arc::new(Semaphore::new(16));
+                let permits = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+                let clients = Clients::default();
                 loop {
                     let permit = tokio::select! {
                         biased;
@@ -282,22 +316,31 @@ impl Server {
                         _ = &mut stop => break,
                         result = listener.accept() => result,
                     };
-                    let Ok((socket, _)) = accepted else {
+                    let Ok((socket, peer)) = accepted else {
                         tokio::time::sleep(Duration::from_millis(100)).await;
+                        continue;
+                    };
+                    let Some(slot) = clients.enter(peer.ip()) else {
                         continue;
                     };
                     let access = thread_access.clone();
                     let commands = commands.clone();
                     tokio::spawn(async move {
                         let _permit = permit;
+                        let _slot = slot;
                         let _ = tokio::time::timeout(REQUEST_TIMEOUT, async move {
                             let tls = access.read().expect("Web credentials lock").tls.clone();
-                            if let Ok(stream) = TlsAcceptor::from(tls).accept(socket).await {
+                            let handshake = TlsAcceptor::from(tls).accept(socket);
+                            if let Ok(Ok(stream)) =
+                                tokio::time::timeout(OPENING_TIMEOUT, handshake).await
+                            {
                                 let service = service_fn(move |request| {
                                     serve(request, address, access.clone(), commands.clone())
                                 });
                                 let _ = http1::Builder::new()
                                     .keep_alive(false)
+                                    .timer(TokioTimer::new())
+                                    .header_read_timeout(OPENING_TIMEOUT)
                                     .serve_connection(TokioIo::new(stream), service)
                                     .await;
                             }
@@ -642,6 +685,99 @@ fn page(
     }
     page.push_str("</details></footer></main></body></html>");
     page
+}
+
+#[cfg(test)]
+#[test]
+fn lan_requests_without_the_password_host_and_origin_are_rejected() -> Result<()> {
+    use std::io::{Read as _, Write as _};
+
+    // Authorization does not depend on TLS, so the requests travel over plain TCP.
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let address = listener.local_addr()?;
+    let tls =
+        ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions()?
+            .with_no_client_auth()
+            .with_cert_resolver(Arc::new(rustls::server::ResolvesServerCertUsingSni::new()));
+    let access: SharedAccess = Arc::new(RwLock::new(Access {
+        tls: Arc::new(tls),
+        credentials: hash(b"fero:correct"),
+    }));
+    let (commands, received) = std::sync::mpsc::channel();
+    let server = thread::spawn(move || -> Result<()> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        runtime.block_on(async {
+            listener.set_nonblocking(true)?;
+            let listener = tokio::net::TcpListener::from_std(listener)?;
+            for _ in 0..7 {
+                let (socket, _) = listener.accept().await?;
+                let (access, commands) = (access.clone(), commands.clone());
+                let service = service_fn(move |request| {
+                    serve(request, address, access.clone(), commands.clone())
+                });
+                let _ = http1::Builder::new()
+                    .keep_alive(false)
+                    .serve_connection(TokioIo::new(socket), service)
+                    .await;
+            }
+            Ok(())
+        })
+    });
+    let basic = |text: &str| {
+        format!(
+            "Authorization: Basic {}\r\n",
+            general_purpose::STANDARD.encode(text)
+        )
+    };
+    let good = basic("fero:correct");
+    let host = format!("Host: {address}\r\n");
+    let form = "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: 0\r\n";
+    for (line, headers, status) in [
+        ("GET /", host.clone(), "401"),
+        ("GET /", format!("{host}{}", basic("fero:wrong")), "401"),
+        ("POST /pause", format!("{host}{form}"), "401"),
+        ("GET /", format!("Host: attacker.example\r\n{good}"), "400"),
+        ("POST /pause", format!("{host}{good}{form}"), "403"),
+        (
+            "POST /pause",
+            format!("{host}{good}{form}Origin: https://attacker.example\r\n"),
+            "403",
+        ),
+        ("GET /upload.js", format!("{host}{good}"), "200"),
+    ] {
+        let mut stream = std::net::TcpStream::connect(address)?;
+        stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+        write!(stream, "{line} HTTP/1.1\r\n{headers}\r\n")?;
+        let mut reply = String::new();
+        stream.read_to_string(&mut reply)?;
+        assert!(
+            reply.starts_with(&format!("HTTP/1.1 {status}")),
+            "{line} {headers}: {reply}"
+        );
+    }
+    server.join().expect("Test server")?;
+    assert!(
+        received.try_recv().is_err(),
+        "A rejected request ran a command"
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn one_address_cannot_take_every_lan_connection() {
+    let clients = Clients::default();
+    let address = IpAddr::from([192, 168, 1, 20]);
+    let mut slots: Vec<_> = (0..MAX_CONNECTIONS_PER_ADDRESS)
+        .map(|_| clients.enter(address).expect("Free slot"))
+        .collect();
+    assert!(clients.enter(address).is_none());
+    assert!(clients.enter(IpAddr::from([192, 168, 1, 21])).is_some());
+    slots.pop();
+    assert!(clients.enter(address).is_some());
 }
 
 #[cfg(test)]

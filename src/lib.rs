@@ -27,6 +27,100 @@ pub enum Source {
     File(PathBuf),
 }
 
+// Match libtorrent's default metainfo size limit.
+const MAX_TORRENT_BYTES: u64 = 10_000_000;
+const MAX_RESUME_BYTES: u64 = 64_000_000;
+
+/// Reads a regular file of at most `limit` bytes. Anyone who can write into a
+/// watched folder or a profile chooses these files, including pipes and links to
+/// devices, so the checks apply to the opened file and the open cannot block.
+fn read_limited(path: &Path, limit: u64) -> Result<Vec<u8>> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
+    let file = options.open(path)?;
+    ensure!(file.metadata()?.is_file(), "Not a regular file");
+    let mut bytes = Vec::new();
+    file.take(limit + 1).read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() as u64 <= limit,
+        "File exceeds {} MB",
+        limit / 1_000_000
+    );
+    Ok(bytes)
+}
+
+/// Removes a folder made for a transfer that was not added. A folder with
+/// content stays.
+struct NewFolder(Option<PathBuf>);
+
+impl Drop for NewFolder {
+    fn drop(&mut self) {
+        if let Some(path) = self.0.take() {
+            let _ = fs::remove_dir(path);
+        }
+    }
+}
+
+/// Tells the operating system that a file came from the network, so it applies
+/// its usual checks before opening it. Linux has no equivalent. Failures are
+/// ignored because some volumes cannot store the mark.
+fn mark_from_network(path: &Path) {
+    #[cfg(target_os = "macos")]
+    {
+        let Ok(path) = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()) else {
+            return;
+        };
+        let stamp = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |time| time.as_secs());
+        // 0081 is a download that Gatekeeper has not yet checked.
+        let value = format!("0081;{stamp:08x};Fero;");
+        // SAFETY: both strings end in NUL and the length matches the value.
+        unsafe {
+            libc::setxattr(
+                path.as_ptr(),
+                c"com.apple.quarantine".as_ptr(),
+                value.as_ptr().cast(),
+                value.len(),
+                0,
+                libc::XATTR_NOFOLLOW,
+            );
+        }
+    }
+    #[cfg(target_os = "windows")]
+    if path.is_file() {
+        let mut stream = path.as_os_str().to_owned();
+        stream.push(":Zone.Identifier");
+        let _ = fs::write(stream, "[ZoneTransfer]\r\nZoneId=3\r\n");
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let _ = path;
+}
+
+/// Limits a library file or folder to its owner. The library holds tracker
+/// passkeys, and SQLite gives its journal the database's permissions.
+pub fn make_private(path: &Path, directory: bool) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        if !directory && !path.exists() {
+            fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(path)?;
+        }
+        let mode = if directory { 0o700 } else { 0o600 };
+        fs::set_permissions(path, fs::Permissions::from_mode(mode))
+            .with_context(|| format!("Restrict access to {}", path.display()))?;
+    }
+    #[cfg(not(unix))]
+    let _ = (path, directory);
+    Ok(())
+}
+
 pub fn is_torrent(path: &Path) -> bool {
     path.extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("torrent"))
@@ -119,7 +213,12 @@ fn extract_torrent_from_resume(resume: &[u8]) -> Result<Vec<u8>> {
                 );
                 let len: usize = std::str::from_utf8(&resume[start..offset])?.parse()?;
                 offset += 1;
-                ensure!(offset + len <= resume.len(), "Truncated resume data string");
+                ensure!(
+                    offset
+                        .checked_add(len)
+                        .is_some_and(|end| end <= resume.len()),
+                    "Truncated resume data string"
+                );
                 let value = &resume[offset..offset + len];
                 offset += len;
                 // Locate the info key in the top-level dictionary.
@@ -156,7 +255,10 @@ fn extract_torrent_from_resume(resume: &[u8]) -> Result<Vec<u8>> {
                                 let n: usize =
                                     std::str::from_utf8(&resume[nstart..offset])?.parse()?;
                                 offset += 1;
-                                ensure!(offset + n <= resume.len(), "Truncated resume data");
+                                ensure!(
+                                    offset.checked_add(n).is_some_and(|end| end <= resume.len()),
+                                    "Truncated resume data"
+                                );
                                 offset += n;
                             }
                             _ => anyhow::bail!("Invalid resume data token"),
@@ -200,7 +302,8 @@ impl PreparedSource {
                 (link.as_bytes().to_vec(), true)
             }
             Source::File(path) => (
-                fs::read(path).with_context(|| format!("Read {}", path.display()))?,
+                read_limited(path, MAX_TORRENT_BYTES)
+                    .with_context(|| format!("Read {}", path.display()))?,
                 false,
             ),
         };
@@ -235,6 +338,18 @@ impl FeedRequest {
     }
 }
 
+/// Where a new transfer comes from, which decides how much it is trusted.
+enum Origin<'a> {
+    /// The user reviewed it in the Add dialog.
+    Reviewed,
+    /// A qBittorrent import, which may require its resume data to load.
+    Migration { require_resume: bool },
+    /// Nobody reviews it, as with a LAN request.
+    Unattended,
+    /// Unattended, and remembered so the rule adds it once.
+    Automated(ffi::TorrentHashes, AutomatedSource<'a>),
+}
+
 enum AutomatedSource<'a> {
     Feed(&'a str, &'a str),
     Watch(&'a Path),
@@ -248,6 +363,9 @@ pub struct Library {
     next_route_check: Instant,
     applied_bandwidth: Bandwidth,
     watched_files: HashMap<PathBuf, (SystemTime, u64)>,
+    notices: Vec<String>,
+    /// Transfers seen incomplete, whose files get marked when they finish.
+    incomplete: HashSet<i64>,
 }
 
 fn proxy_problem(proxy: SocketAddr) -> Option<String> {
@@ -302,7 +420,7 @@ impl Library {
                     continue;
                 }
                 let resume = if is_resume {
-                    fs::read(&path)?
+                    read_limited(&path, MAX_RESUME_BYTES)?
                 } else {
                     Vec::new()
                 };
@@ -311,8 +429,8 @@ impl Library {
                 } else {
                     let stem = path.file_stem().unwrap_or_default();
                     let fastresume = root.join(format!("{}.fastresume", stem.to_string_lossy()));
-                    let saved = fs::read(&fastresume).unwrap_or_default();
-                    (fs::read(&path)?, saved)
+                    let saved = read_limited(&fastresume, MAX_RESUME_BYTES).unwrap_or_default();
+                    (read_limited(&path, MAX_TORRENT_BYTES)?, saved)
                 };
                 let hashes = ffi::torrent_hashes(&bytes, false)?;
                 ensure!(
@@ -351,6 +469,19 @@ impl Library {
             return Ok(MigrationPreview { items });
         };
         let db = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        // The file's schema is untrusted. A view or virtual table named `torrents`
+        // would run SQL that its author wrote.
+        db.execute_batch("PRAGMA trusted_schema = OFF")?;
+        let is_table: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table'
+             AND name = 'torrents' COLLATE NOCASE AND sql NOT LIKE 'CREATE VIRTUAL%')",
+            [],
+            |row| row.get(0),
+        )?;
+        ensure!(
+            is_table,
+            "Unsupported qBittorrent torrents.db: torrents is not a table"
+        );
         let columns = {
             let mut statement = db.prepare("PRAGMA table_info(torrents)")?;
             statement
@@ -398,7 +529,7 @@ impl Library {
             let item_category: String = row.get(2)?;
             let item_tags: String = row.get(3)?;
             let resume: Vec<u8> = row.get(4)?;
-            let bytes = fs::read(&torrent).unwrap_or_default();
+            let bytes = read_limited(&torrent, MAX_TORRENT_BYTES).unwrap_or_default();
             let metadata: Option<Vec<u8>> = row.get(5)?;
             let bytes = if bytes.is_empty() {
                 metadata
@@ -512,8 +643,9 @@ impl Library {
                 destination,
                 true,
                 &[],
-                None,
-                !item.resume.is_empty(),
+                Origin::Migration {
+                    require_resume: !item.resume.is_empty(),
+                },
             )? {
                 self.set_transfer_options(
                     id,
@@ -535,6 +667,7 @@ impl Library {
     }
 
     fn open_with_network(path: &Path, local_only: bool) -> Result<Self> {
+        make_private(path, false)?;
         let db = Connection::open(path)?;
         db.execute_batch(
             "CREATE TABLE IF NOT EXISTS transfers (
@@ -629,6 +762,8 @@ impl Library {
             next_route_check: Instant::now(),
             applied_bandwidth: bandwidth,
             watched_files: HashMap::new(),
+            notices: Vec::new(),
+            incomplete: HashSet::new(),
         };
         library.snapshot()?;
         Ok(library)
@@ -645,8 +780,25 @@ impl Library {
         paused: bool,
         skipped_files: &[u32],
     ) -> Result<i64> {
-        self.add_transfer(source, destination, paused, skipped_files, None, false)?
+        self.add_transfer(source, destination, paused, skipped_files, Origin::Reviewed)?
             .context("Transfer already exists")
+    }
+
+    /// Adds a source that nobody reviews first, such as a LAN request. Its files
+    /// cannot replace existing ones without a person resuming the transfer.
+    pub fn add_unattended(
+        &mut self,
+        source: &PreparedSource,
+        destination: &Path,
+        paused: bool,
+    ) -> Result<i64> {
+        self.add_transfer(source, destination, paused, &[], Origin::Unattended)?
+            .context("Transfer already exists")
+    }
+
+    /// Messages about unattended adds that need the user's attention.
+    pub fn take_notices(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.notices)
     }
 
     fn add_transfer(
@@ -655,10 +807,21 @@ impl Library {
         destination: &Path,
         paused: bool,
         skipped_files: &[u32],
-        automation: Option<(ffi::TorrentHashes, AutomatedSource<'_>)>,
-        require_resume: bool,
+        origin: Origin<'_>,
     ) -> Result<Option<i64>> {
-        let destination = download_folder(destination)?;
+        let mut destination = download_folder(destination)?.to_owned();
+        let mut paused = paused;
+        let require_resume = matches!(
+            origin,
+            Origin::Migration {
+                require_resume: true
+            }
+        );
+        let unattended = matches!(origin, Origin::Unattended | Origin::Automated(..));
+        let automation = match origin {
+            Origin::Automated(hashes, source) => Some((hashes, source)),
+            _ => None,
+        };
         ensure!(
             skipped_files.is_empty()
                 || source
@@ -721,6 +884,49 @@ impl Library {
                 watch_import = Some((folder, chrono::Utc::now().timestamp()));
             }
         }
+        let mut new_folder = NewFolder(None);
+        let mut notice = None;
+        if unattended && source.magnet {
+            // The file list arrives after the download starts, so give it a folder
+            // that holds nothing else.
+            let hashes = ffi::torrent_hashes(&source.bytes, true)?;
+            let hash = if hashes.v1.is_empty() {
+                hashes.v2
+            } else {
+                hashes.v1
+            };
+            let name = hex_hash(&hash);
+            let folder = Path::new(&destination).join(format!(
+                "fero-{}",
+                name.get(..12).context("Missing torrent info hash")?
+            ));
+            match fs::create_dir(&folder) {
+                Ok(()) => new_folder.0 = Some(folder.clone()),
+                // Only this torrent uses the name. An earlier add left it here.
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    paused = true;
+                    notice = Some(format!(
+                        "Added paused because {} already exists. Check it before resuming.",
+                        folder.display()
+                    ));
+                }
+                Err(error) => return Err(error).context("Create a download folder"),
+            }
+            destination = download_folder(&folder)?.to_owned();
+        } else if unattended {
+            let existing = ffi::inspect_torrent(&source.bytes)?
+                .into_iter()
+                .map(|file| Path::new(&destination).join(file.path))
+                .find(|path| path.symlink_metadata().is_ok());
+            if let Some(path) = existing {
+                paused = true;
+                notice = Some(format!(
+                    "Added paused because {} already exists. Resuming can overwrite it.",
+                    path.display()
+                ));
+            }
+        }
+        let destination = destination.as_str();
         transaction.execute(
             "INSERT INTO transfers (source, magnet, destination, paused) VALUES (?1, ?2, ?3, ?4)",
             params![source.bytes, source.magnet, destination, paused],
@@ -779,6 +985,8 @@ impl Library {
             engine.as_mut().remove(id, false)?;
             return Err(error);
         }
+        new_folder.0 = None;
+        self.notices.extend(notice);
         let management = Arc::make_mut(&mut self.management);
         management.queue.push(id);
         if let Some((folder, last_import)) = watch_import {
@@ -868,7 +1076,8 @@ impl Library {
             .flatten()
             .flatten()
             .filter(|entry| is_torrent(&entry.path()))
-            .filter_map(|entry| fs::read(entry.path()).ok())
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+            .filter_map(|entry| read_limited(&entry.path(), MAX_TORRENT_BYTES).ok())
             .filter_map(|bytes| ffi::torrent_hashes(&bytes, false).ok())
             .flat_map(|hashes| [hashes.v1, hashes.v2])
             .filter(|hash| !hash.is_empty())
@@ -905,16 +1114,7 @@ impl Library {
         destination: &Path,
         paused: bool,
     ) -> Result<()> {
-        // Match libtorrent's default metainfo size limit.
-        const MAX_TORRENT_BYTES: u64 = 10_000_000;
-        let mut bytes = Vec::new();
-        fs::File::open(path)?
-            .take(MAX_TORRENT_BYTES + 1)
-            .read_to_end(&mut bytes)?;
-        ensure!(
-            bytes.len() as u64 <= MAX_TORRENT_BYTES,
-            "Torrent file exceeds 10 MB"
-        );
+        let bytes = read_limited(path, MAX_TORRENT_BYTES)?;
         let hashes = ffi::torrent_hashes(&bytes, false)?;
         ensure!(
             !hashes.v1.is_empty() || !hashes.v2.is_empty(),
@@ -934,8 +1134,7 @@ impl Library {
             destination,
             paused,
             &[],
-            Some((hashes, AutomatedSource::Watch(folder))),
-            false,
+            Origin::Automated(hashes, AutomatedSource::Watch(folder)),
         )?;
         Ok(())
     }
@@ -953,7 +1152,7 @@ impl Library {
     }
 
     pub fn fetch_feed(&mut self, url: &str) -> Result<Vec<u8>> {
-        let mut request = self.request_feed(url)?;
+        let mut request = self.request_feed(url, url)?;
         loop {
             if let Some(bytes) = request.poll()? {
                 return Ok(bytes);
@@ -962,13 +1161,23 @@ impl Library {
         }
     }
 
-    pub fn request_feed(&mut self, url: &str) -> Result<FeedRequest> {
+    /// Requests a feed, or a torrent that the `subscription` feed links to. Only a
+    /// subscription on the local network can reach local addresses.
+    pub fn request_feed(&mut self, url: &str, subscription: &str) -> Result<FeedRequest> {
         let url = automation::feed_url(url)?;
+        let subscription = automation::feed_url(subscription)?;
+        let trusted_host = subscription
+            .host_str()
+            .context("Enter a valid feed URL")?
+            .trim_start_matches('[')
+            .trim_end_matches(']');
         self.check_route()?;
         if let Some(problem) = &self.management.network_problem {
             anyhow::bail!("{problem}");
         }
-        Ok(FeedRequest(self.engine.request_feed(url.as_str())?))
+        Ok(FeedRequest(
+            self.engine.request_feed(url.as_str(), trusted_host)?,
+        ))
     }
 
     pub fn poll_metadata(&mut self, magnet: &str) -> Result<Option<PreparedSource>> {
@@ -1146,6 +1355,17 @@ impl Library {
                 };
             }
             row.paused = manually_paused;
+            if !row.finished {
+                self.incomplete.insert(row.id);
+            } else if row.downloaded > 0 && self.incomplete.remove(&row.id) {
+                // The byte counter can trail completion, so the order matters.
+                // Content that only passed a check keeps a count of zero.
+                for file in self.engine.files(row.id)? {
+                    if file.selected {
+                        mark_from_network(&Path::new(&row.destination).join(&file.path));
+                    }
+                }
+            }
             rows.push(row);
         }
         Ok(rows)

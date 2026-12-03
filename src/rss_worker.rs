@@ -60,6 +60,8 @@ impl RssWorker {
         let Some(job) = self.jobs.pop_front() else {
             return;
         };
+        let (Job::Feed(source) | Job::Preview(_, source) | Job::Torrent(source, _)) = &job;
+        let subscription = source.url.clone();
         let url = match &job {
             Job::Feed(feed) if management.subscriptions.contains(feed) => &feed.url,
             Job::Preview(_, feed) => &feed.url,
@@ -82,7 +84,7 @@ impl RssWorker {
             }
             _ => return,
         };
-        match library.request_feed(url) {
+        match library.request_feed(url, &subscription) {
             Ok(request) => self.pending = Some((job, request)),
             Err(error) => {
                 if let Err(error) = self.finish(job, Err(error), library, prefs, events) {
@@ -114,10 +116,9 @@ impl RssWorker {
                 let items = bytes
                     .and_then(|bytes| feed.matches(&bytes))
                     .context(feed.url.clone())?;
-                for item in items.into_iter().rev() {
-                    if !library.feed_item_processed(&feed.url, &item)? {
-                        self.jobs.push_front(Job::Torrent(feed.clone(), item));
-                    }
+                // The plan is oldest first. Pushing each to the front runs the newest first.
+                for item in library.plan_feed_imports(&feed.url, items)? {
+                    self.jobs.push_front(Job::Torrent(feed.clone(), item));
                 }
             }
             Job::Torrent(feed, item) if management.subscriptions.contains(&feed) => {

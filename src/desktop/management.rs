@@ -85,15 +85,6 @@ impl NetworkRoute {
             Self::Vpn => "VPN",
         }
     }
-
-    pub(super) fn shows_field(self, index: usize) -> bool {
-        match index {
-            0 | 1 => true,
-            2 => self == Self::Socks5,
-            3 | 4 => self == Self::Vpn,
-            _ => false,
-        }
-    }
 }
 
 pub(super) struct Editor {
@@ -114,31 +105,19 @@ impl Desktop {
         Editor::new(
             EditTarget::Library,
             [
+                ("Active downloads", "0", limits.downloads.to_string()),
+                ("Active seeds", "0", limits.seeds.to_string()),
                 (
-                    "Active downloads (0 for unlimited)",
-                    "0",
-                    limits.downloads.to_string(),
-                ),
-                (
-                    "Active seeds (0 for unlimited)",
-                    "0",
-                    limits.seeds.to_string(),
-                ),
-                (
-                    "Download cap (KiB/s, 0 for unlimited)",
+                    "Download cap (KiB/s)",
                     "0",
                     speed_text(limits.bandwidth.download),
                 ),
                 (
-                    "Upload cap (KiB/s, 0 for unlimited)",
+                    "Upload cap (KiB/s)",
                     "0",
                     speed_text(limits.bandwidth.upload),
                 ),
-                (
-                    "Seeding ratio goal (0 to disable)",
-                    "0",
-                    ratio_text(limits.seed_ratio),
-                ),
+                ("Seeding ratio goal", "0", ratio_text(limits.seed_ratio)),
             ],
             cx,
         )
@@ -197,14 +176,14 @@ impl Desktop {
                         .unwrap_or_default(),
                 ),
                 (
-                    "Download cap (KiB/s, 0 for unlimited)",
+                    "Download cap (KiB/s)",
                     "0",
                     schedule
                         .map(|s| speed_text(s.bandwidth.download))
                         .unwrap_or_default(),
                 ),
                 (
-                    "Upload cap (KiB/s, 0 for unlimited)",
+                    "Upload cap (KiB/s)",
                     "0",
                     schedule
                         .map(|s| speed_text(s.bandwidth.upload))
@@ -333,7 +312,7 @@ impl Desktop {
             EditTarget::Network(NetworkRoute::from_settings(network)),
             [
                 (
-                    "Preferred listening port (0 for automatic)",
+                    "Preferred listening port",
                     "6881",
                     network.listen_port.to_string(),
                 ),
@@ -664,6 +643,7 @@ impl Desktop {
             div()
                 .flex()
                 .flex_col()
+                .justify_end()
                 .flex_1()
                 .min_w_0()
                 .gap_1()
@@ -767,10 +747,13 @@ impl Desktop {
                                     let category = category.to_owned();
                                     button(
                                         ("options-category", index),
-                                        category.clone(),
+                                        div().min_w_0().truncate().child(category.clone()),
                                         controls,
                                         false,
                                     )
+                                    .max_w_full()
+                                    .min_w_0()
+                                    .tooltip(make_tooltip(category.clone(), palette))
                                     .on_click(cx.listener(
                                         move |view, _, _, cx| {
                                             if let Some(editor) = &mut view.editor {
@@ -798,10 +781,13 @@ impl Desktop {
                             tags.iter().enumerate().map(|(index, tag)| {
                                 button(
                                     ("options-tag", index),
-                                    format!("#{tag} ×"),
+                                    div().min_w_0().truncate().child(format!("#{tag} ×")),
                                     tag_palette,
                                     false,
                                 )
+                                .max_w_full()
+                                .min_w_0()
+                                .tooltip(make_tooltip(tag.to_string(), palette))
                                 .text_color(tag_palette.ink)
                                 .on_click(cx.listener(
                                     move |view, _, _, cx| {

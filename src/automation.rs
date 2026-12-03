@@ -1,4 +1,4 @@
-use crate::{AutomatedSource, Bandwidth, Library, PreparedSource, Source, ffi};
+use crate::{AutomatedSource, Bandwidth, Library, Origin, PreparedSource, Source, ffi};
 use anyhow::{Context, Result, ensure};
 use chrono::{Local, NaiveTime, Timelike};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -28,7 +28,7 @@ pub struct FeedDecision {
 
 impl Subscription {
     pub fn validate(mut self) -> Result<Self> {
-        self.url = feed_url(&self.url)?.to_string();
+        self.url = secure_feed_url(&self.url)?.to_string();
         Ok(self)
     }
 
@@ -60,7 +60,7 @@ impl Subscription {
         bytes: &[u8],
         mut collect: impl FnMut(&str, Option<FeedItem>, bool, Option<&str>) -> Option<T>,
     ) -> Result<Vec<T>> {
-        let url = feed_url(&self.url)?;
+        let url = secure_feed_url(&self.url)?;
         let xml = std::str::from_utf8(bytes).context("Feed must use UTF-8")?;
         let doc = roxmltree::Document::parse_with_options(
             xml,
@@ -109,7 +109,7 @@ impl Subscription {
                 let url = url.join(link).ok()?;
                 let torrent = node.attribute("type") == Some("application/x-bittorrent")
                     || url.path().to_ascii_lowercase().ends_with(".torrent");
-                (torrent && feed_url(url.as_str()).is_ok()).then(|| url.to_string())
+                (torrent && secure_feed_url(url.as_str()).is_ok()).then(|| url.to_string())
             };
             let link = children()
                 .filter(|node| matches!(node.tag_name().name(), "enclosure" | "link" | "magnetURI"))
@@ -158,6 +158,26 @@ pub(crate) fn feed_url(url: &str) -> Result<Url> {
     url.set_fragment(None);
     Ok(url)
 }
+
+/// The URL rule for subscriptions and their torrent links. Matching items are
+/// downloaded unreviewed, so plain HTTP is only for a service on this computer.
+fn secure_feed_url(url: &str) -> Result<Url> {
+    let url = feed_url(url)?;
+    let local = match url.host() {
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        Some(url::Host::Domain(name)) => name == "localhost",
+        None => false,
+    };
+    ensure!(
+        url.scheme() == "https" || local,
+        "Use an HTTPS URL. Plain HTTP is allowed only for this computer"
+    );
+    Ok(url)
+}
+
+/// The most items one feed can add in a scan.
+const FEED_IMPORTS_PER_SCAN: usize = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BandwidthSchedule {
@@ -292,6 +312,40 @@ impl Library {
         )?)
     }
 
+    /// Picks the matches to import from one scan, oldest first. Feeds list the
+    /// newest first. A feed's first scan skips everything past the limit, and
+    /// later scans leave the rest for the next one.
+    pub fn plan_feed_imports(&mut self, feed: &str, items: Vec<FeedItem>) -> Result<Vec<FeedItem>> {
+        let first_scan: bool = self.db.query_row(
+            "SELECT NOT EXISTS(SELECT 1 FROM processed_feed_items WHERE url = ?1)",
+            [feed],
+            |row| row.get(0),
+        )?;
+        let mut pending = Vec::new();
+        for item in items {
+            if !self.feed_item_processed(feed, &item)? {
+                pending.push(item);
+            }
+        }
+        let rest = pending.split_off(pending.len().min(FEED_IMPORTS_PER_SCAN));
+        if first_scan && !rest.is_empty() {
+            let transaction = self.db.transaction()?;
+            for item in &rest {
+                transaction.execute(
+                    "INSERT OR IGNORE INTO processed_feed_items VALUES (?1, ?2)",
+                    params![feed, item.key],
+                )?;
+            }
+            transaction.commit()?;
+            self.notices.push(format!(
+                "RSS: skipped {} older matches from a new feed.",
+                rest.len()
+            ));
+        }
+        pending.reverse();
+        Ok(pending)
+    }
+
     pub fn import_feed_item(
         &mut self,
         feed: &str,
@@ -314,8 +368,7 @@ impl Library {
             destination,
             paused,
             &[],
-            Some((hashes, AutomatedSource::Feed(feed, &item.key))),
-            false,
+            Origin::Automated(hashes, AutomatedSource::Feed(feed, &item.key)),
         )
     }
 }

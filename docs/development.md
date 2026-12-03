@@ -120,7 +120,7 @@ To reproduce the Linux disconnect check, run `cargo test --locked --no-default-f
 
 #### Build a test release
 
-Use the patched libtorrent and locked Cargo setup below. On each target, run `cargo build --release --locked`, `cargo test --locked --no-default-features`, and `cargo test --locked --bin fero`, then package the release binary from the same checkout. Packages go in `dist/`.
+Use the patched libtorrent and locked Cargo setup below. On each target, run `cargo build --release --locked`, `cargo test --locked --no-default-features`, and `cargo test --locked --bin fero`, then package the release binary from the same checkout. Packages go in `dist/`, each with a `.sha256` file to publish beside it. Rebuild libtorrent from a fresh extraction whenever a file in `native/*.patch` changes.
 
 | Target | Package command | Installation notes |
 | --- | --- | --- |
@@ -153,7 +153,7 @@ Closing Phase 7 still requires an Apple Silicon host, a Windows x64 build and cl
 
 Use stable Rust, a C++17 compiler, CMake, Boost, and OpenSSL. Build the [libtorrent 2.1.2 source archive](https://github.com/arvidn/libtorrent/releases/download/v2.1.2/libtorrent-rasterbar-2.1.2.tar.gz) in Release mode. The archive's SHA-256 is `3362546d9cd71b9e49ee6cac7d3f1f914ce9cdb217c86b63d5b22cbed0334dbc`.
 
-VPN mode and feed fetching use Fero's patches for that archive. Install [c-ares 1.34.8 or later](https://github.com/c-ares/c-ares/releases/tag/v1.34.8) with CMake package files, then apply the patches to a fresh extraction. When building static c-ares on Linux, configure it with `-DCMAKE_POSITION_INDEPENDENT_CODE=ON`. If c-ares is installed outside the usual package search paths, pass its prefix with `-DCMAKE_PREFIX_PATH=/path/to/c-ares`. With an unpatched libtorrent build, a library configured for a VPN stays offline.
+VPN mode and feed fetching use Fero's patches for that archive. Install [c-ares 1.34.9 or later](https://github.com/c-ares/c-ares/releases/tag/v1.34.9) with CMake package files, then apply the patches to a fresh extraction. When building static c-ares on Linux, configure it with `-DCMAKE_POSITION_INDEPENDENT_CODE=ON`. If c-ares is installed outside the usual package search paths, pass its prefix with `-DCMAKE_PREFIX_PATH=/path/to/c-ares`. With an unpatched libtorrent build, a library configured for a VPN stays offline.
 
 Build with the supplied lockfile. It selects `libc` 0.2.189 and `mio` 1.2.4 because GPUI 0.2.2's archive dependency still uses the Linux `ENOATTR` constant.
 
@@ -165,6 +165,7 @@ patch -d "$source_dir" -p1 -i "$PWD/native/libtorrent-strict-interface.patch"
 patch -d "$source_dir" -p1 -i "$PWD/native/libtorrent-bound-dns.patch"
 patch -d "$source_dir" -p1 -i "$PWD/native/libtorrent-routed-http.patch"
 patch -d "$source_dir" -p1 -i "$PWD/native/libtorrent-darwin-routes.patch"
+patch -d "$source_dir" -p1 -i "$PWD/native/libtorrent-no-exec.patch"
 cmake -S "$source_dir" -B .native/build \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PWD/.native/install" \
   -DCMAKE_INSTALL_LIBDIR=lib -DBUILD_SHARED_LIBS=OFF \
