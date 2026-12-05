@@ -1,0 +1,206 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "design/mockup/screens/AddMagnet.html"
+        ],
+        "createdAt": "2026-12-05T09:32:01.223Z",
+        "reason": "assistant triage while fixing all audit findings: verified on rendered boards: segmented bars and pills, no text flush to an edge"
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "design/mockup/screens/AddTorrent.html"
+        ],
+        "createdAt": "2026-12-05T09:32:01.472Z",
+        "reason": "assistant triage while fixing all audit findings: verified on rendered boards: segmented bars and pills, no text flush to an edge"
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "design/mockup/screens/Downloads.html"
+        ],
+        "createdAt": "2026-12-05T09:32:01.710Z",
+        "reason": "assistant triage while fixing all audit findings: verified on rendered boards: segmented bars and pills, no text flush to an edge"
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "design/mockup/screens/Main.html"
+        ],
+        "createdAt": "2026-12-05T09:32:01.961Z",
+        "reason": "assistant triage while fixing all audit findings: verified on rendered boards: segmented bars and pills, no text flush to an edge"
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "design/mockup/screens/Narrow.html"
+        ],
+        "createdAt": "2026-12-05T09:32:02.198Z",
+        "reason": "assistant triage while fixing all audit findings: verified on rendered boards: segmented bars and pills, no text flush to an edge"
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "design/mockup/screens/Options.html"
+        ],
+        "createdAt": "2026-12-05T09:32:02.446Z",
+        "reason": "assistant triage while fixing all audit findings: verified on rendered boards: segmented bars and pills, no text flush to an edge"
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "design/mockup/screens/States.html"
+        ],
+        "createdAt": "2026-12-05T09:32:02.678Z",
+        "reason": "assistant triage while fixing all audit findings: verified on rendered boards: segmented bars and pills, no text flush to an edge"
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "design/mockup/source/AddMagnet.dc.html"
+        ],
+        "createdAt": "2026-12-05T09:32:02.928Z",
+        "reason": "assistant triage while fixing all audit findings: verified on rendered boards: segmented bars and pills, no text flush to an edge"
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "design/mockup/source/AddTorrent.dc.html"
+        ],
+        "createdAt": "2026-12-05T09:32:03.171Z",
+        "reason": "assistant triage while fixing all audit findings: verified on rendered boards: segmented bars and pills, no text flush to an edge"
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "design/mockup/source/Downloads.dc.html"
+        ],
+        "createdAt": "2026-12-05T09:32:03.388Z",
+        "reason": "assistant triage while fixing all audit findings: verified on rendered boards: segmented bars and pills, no text flush to an edge"
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "design/mockup/source/Main.dc.html"
+        ],
+        "createdAt": "2026-12-05T09:32:03.642Z",
+        "reason": "assistant triage while fixing all audit findings: verified on rendered boards: segmented bars and pills, no text flush to an edge"
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "design/mockup/source/Narrow.dc.html"
+        ],
+        "createdAt": "2026-12-05T09:32:03.892Z",
+        "reason": "assistant triage while fixing all audit findings: verified on rendered boards: segmented bars and pills, no text flush to an edge"
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "design/mockup/source/Options.dc.html"
+        ],
+        "createdAt": "2026-12-05T09:32:04.122Z",
+        "reason": "assistant triage while fixing all audit findings: verified on rendered boards: segmented bars and pills, no text flush to an edge"
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "design/mockup/source/States.dc.html"
+        ],
+        "createdAt": "2026-12-05T09:32:04.371Z",
+        "reason": "assistant triage while fixing all audit findings: verified on rendered boards: segmented bars and pills, no text flush to an edge"
+      },
+      {
+        "rule": "hero-eyebrow-chip",
+        "value": "*",
+        "files": [
+          "design/mockup/screens/Foundations.html"
+        ],
+        "createdAt": "2026-12-05T09:32:04.628Z",
+        "reason": "assistant triage while fixing all audit findings: design-board title label, not product UI"
+      },
+      {
+        "rule": "hero-eyebrow-chip",
+        "value": "*",
+        "files": [
+          "design/mockup/source/Foundations.dc.html"
+        ],
+        "createdAt": "2026-12-05T09:32:04.875Z",
+        "reason": "assistant triage while fixing all audit findings: design-board title label, not product UI"
+      },
+      {
+        "rule": "icon-tile-stack",
+        "value": "*",
+        "files": [
+          "design/mockup/screens/States.html"
+        ],
+        "createdAt": "2026-12-05T09:32:05.101Z",
+        "reason": "assistant triage while fixing all audit findings: drop-target state: icon above its prompt is the designed drop zone"
+      },
+      {
+        "rule": "icon-tile-stack",
+        "value": "*",
+        "files": [
+          "design/mockup/source/States.dc.html"
+        ],
+        "createdAt": "2026-12-05T09:32:05.344Z",
+        "reason": "assistant triage while fixing all audit findings: drop-target state: icon above its prompt is the designed drop zone"
+      },
+      {
+        "rule": "repeating-stripes-gradient",
+        "value": "*",
+        "files": [
+          "design/mockup/screens/Downloads.html"
+        ],
+        "createdAt": "2026-12-05T09:32:05.579Z",
+        "reason": "assistant triage while fixing all audit findings: intentional: idle piece-strip and graph grid pattern"
+      },
+      {
+        "rule": "repeating-stripes-gradient",
+        "value": "*",
+        "files": [
+          "design/mockup/screens/Peers.html"
+        ],
+        "createdAt": "2026-12-05T09:32:05.815Z",
+        "reason": "assistant triage while fixing all audit findings: intentional: idle piece-strip and graph grid pattern"
+      },
+      {
+        "rule": "repeating-stripes-gradient",
+        "value": "*",
+        "files": [
+          "design/mockup/source/Downloads.dc.html"
+        ],
+        "createdAt": "2026-12-05T09:32:06.062Z",
+        "reason": "assistant triage while fixing all audit findings: intentional: idle piece-strip and graph grid pattern"
+      },
+      {
+        "rule": "repeating-stripes-gradient",
+        "value": "*",
+        "files": [
+          "design/mockup/source/Peers.dc.html"
+        ],
+        "createdAt": "2026-12-05T09:32:06.333Z",
+        "reason": "assistant triage while fixing all audit findings: intentional: idle piece-strip and graph grid pattern"
+      }
+    ]
+  }
+}
