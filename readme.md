@@ -4,9 +4,9 @@
 
 [Features](#features) · [Screenshots](#screenshots) · [Getting started](#getting-started) · [Release status](#release-status)
 
-![Fero on macOS showing a live download, status filters, and the transfer inspector in dark mode](docs/screenshots/transfer-library.png)
+![Fero’s transfer library in dark mode with status filters, live transfer rows, and the inspector Overview](docs/screenshots/transfer-library.png)
 
-*Outdated screenshot: transfer library on macOS before the Freight redesign.*
+*Freight design board with simulated transfers.*
 
 ## Features
 
@@ -21,11 +21,19 @@
 
 ## Screenshots
 
-**Outdated screenshot: Add Torrent on macOS before the Freight redesign.** Review the file list, check the full save path, and choose a destination before adding.
+**Add Torrent.** Review the file list, check the full save path, and choose a destination before adding.
 
-![Fero’s Add Torrent dialog in light mode showing a selected file, its save path, and the Start paused option](docs/screenshots/add-torrent.png)
+![Fero’s Add Torrent dialog in dark mode showing a selected file list, its save path, free space, and the Start paused option](docs/screenshots/add-torrent.png)
 
-The [Freight design boards](design/mockup/README.md) show the current desktop and phone layouts with simulated transfers.
+**Light mode and the inspector.** Select several transfers at once and open the Trackers tab for announce status.
+
+![Fero in light mode with a collapsed sidebar and the inspector Trackers tab](docs/screenshots/inspector-light.png)
+
+**Phone control.** Add, view, pause, and resume torrents from a browser on your local network.
+
+<img src="docs/screenshots/phone.png" alt="Fero’s phone page listing transfers with pause and resume controls" width="260">
+
+These are the [Freight design boards](design/mockup/README.md), with simulated transfers.
 
 ## Getting started
 

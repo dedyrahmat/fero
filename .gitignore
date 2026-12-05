@@ -16,3 +16,14 @@ library.sqlite3-journal
 # Editor backups
 *.swp
 *~
+
+# Environment and tooling
+.env
+.env.*
+.claude/
+.vscode/
+.idea/
+*.log
+*.orig
+*.rej
+*.pdb
