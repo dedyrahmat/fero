@@ -12,7 +12,7 @@
 <style>
 body{margin:0}
 .mono{font-family:'JetBrains Mono',monospace;font-variant-numeric:tabular-nums}
-.lbl{font:500 10.5px/1 'JetBrains Mono',monospace;letter-spacing:.08em;text-transform:uppercase}
+.lbl{font:500 11px/1 'JetBrains Mono',monospace;letter-spacing:.08em;text-transform:uppercase}
 .fx-btn{white-space:nowrap;gap:7px;justify-content:center;flex-shrink:0}
 .fx-btn svg,.fx-tab svg,.fx-seg svg,.fx-nav svg,.fx-chip svg,.fx-back svg,h3 svg{margin:0!important;flex:none}
 .fx-tab,.fx-seg,.fx-chip,.fx-back{display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap}
@@ -136,7 +136,7 @@ class Component extends DCLogic {
     var dark = t([['Ground', '#0E1012'], ['Panel', '#15181B'], ['Raised', '#1C2024'], ['Line', '#2C3237'], ['Text', '#ECEDE8'], ['Muted text', '#A0A7AD'], ['Signal', '#C6F24E'], ['Seed', '#73B8FF']]);
     var light = t([['Ground', '#EEF0EC'], ['Panel', '#FFFFFF'], ['Raised', '#F5F6F3'], ['Line', '#D3D8D0'], ['Text', '#14171A'], ['Muted text', '#555C61'], ['Signal text', '#4A6600'], ['Seed', '#1F68B8']]);
     var accents = [['Signal', '#C6F24E', ''], ['Tide', '#5ED0E6'], ['Flare', '#FF9156'], ['Iris', '#B9A6FF']].map(function (a) { return { name: a[0], hex: a[1], ring: a[2] || '' }; });
-    var states = [['Downloading', '#C6F24E', '#4A6600'], ['Seeding', '#73B8FF', '#1F68B8'], ['Waiting', '#E8C766', '#8A6A00'], ['Paused', '#A0A7AD', '#5D656A'], ['Error', '#FF9156', '#B8430F'], ['File list', '#B9A6FF', '#6A4FD0']].map(function (s) { return { name: s[0], dark: s[1], light: s[2] }; });
+    var states = [['Downloading', '#C6F24E', '#4A6600'], ['Seeding', '#73B8FF', '#1F68B8'], ['Waiting', '#E8C766', '#775C00'], ['Paused', '#A0A7AD', '#5D656A'], ['Error', '#FF9156', '#A63A0B'], ['File list', '#B9A6FF', '#6A4FD0']].map(function (s) { return { name: s[0], dark: s[1], light: s[2] }; });
     var strip = [];
     for (var i = 0; i < 24; i++) strip.push({ bg: ((i * 37) % 100) < 58 ? '#C6F24E' : '#262B30' });
     var icons = [
