@@ -200,6 +200,24 @@
         ],
         "createdAt": "2026-12-05T09:32:06.333Z",
         "reason": "assistant triage while fixing all audit findings: intentional: idle piece-strip and graph grid pattern"
+      },
+      {
+        "rule": "kicker-above-heading",
+        "value": "*",
+        "files": [
+          "design/mockup/screens/Import.html"
+        ],
+        "createdAt": "2026-12-05T09:32:52.969Z",
+        "reason": "assistant triage: 'Settings · Import library' is a location breadcrumb, not a decorative kicker; same pattern as the inspector header in the Freight design"
+      },
+      {
+        "rule": "kicker-above-heading",
+        "value": "*",
+        "files": [
+          "design/mockup/source/Import.dc.html"
+        ],
+        "createdAt": "2026-12-05T09:32:53.154Z",
+        "reason": "assistant triage: 'Settings · Import library' is a location breadcrumb, not a decorative kicker; same pattern as the inspector header in the Freight design"
       }
     ]
   }
