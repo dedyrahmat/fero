@@ -23,3 +23,4 @@ OUTPUT="$stage/Fero.AppImage" \
 test -s "$stage/Fero.AppImage"
 chmod +x "$stage/Fero.AppImage"
 mv "$stage/Fero.AppImage" "dist/Fero-$version-linux-x86_64.AppImage"
+(cd dist && sha256sum "Fero-$version-linux-x86_64.AppImage" > "Fero-$version-linux-x86_64.AppImage.sha256")

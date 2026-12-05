@@ -67,3 +67,4 @@ mv "$stage/Fero.app" "$stage/image/"
 ln -s /Applications "$stage/image/Applications"
 hdiutil create -size 256m -volname Fero -srcfolder "$stage/image" -format UDZO "$stage/Fero.dmg"
 mv "$stage/Fero.dmg" "dist/Fero-$version-macos-$arch.dmg"
+(cd dist && shasum -a 256 "Fero-$version-macos-$arch.dmg" > "Fero-$version-macos-$arch.dmg.sha256")

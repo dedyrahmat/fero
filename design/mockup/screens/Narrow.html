@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Fero narrow window, light</title>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&amp;family=Onest:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#4A6600}a:hover{color:#2F4200}
+.fx-btn{font:500 13px/1 Onest,sans-serif;color:#14171A;background:#D9DED5;border:0;border-radius:999px;height:36px;padding:0 14px;display:inline-flex;align-items:center;gap:8px;cursor:pointer}
+.fx-btn:focus-visible,.fx-chip:focus-visible,.fx-tab:focus-visible,.fx-pri:focus-visible{outline:2px solid #4A6600;outline-offset:2px}
+.fx-chip{all:unset;font:500 12.5px/1 Onest,sans-serif;padding:8px 11px;border-radius:999px;border:0;background:#E3E7E0;color:#3F464B;cursor:pointer;display:inline-flex;gap:6px}
+.fx-tab{all:unset;font:500 12.5px/1 Onest,sans-serif;color:#555C61;padding:8px 11px;border-radius:999px;cursor:pointer}
+.fx-pri{font:500 12px Onest,sans-serif;color:#14171A;background:#E3E7E0;border:0;border-radius:999px;height:28px;padding:0 10px}
+.mono{font-family:'JetBrains Mono',monospace;font-variant-numeric:tabular-nums}
+.lbl{font:500 10.5px/1 'JetBrains Mono',monospace;letter-spacing:.08em;text-transform:uppercase;color:#555C61}
+.fx-btn{white-space:nowrap;gap:7px;justify-content:center;flex-shrink:0}
+.fx-btn svg,.fx-tab svg,.fx-seg svg,.fx-nav svg,.fx-chip svg,.fx-back svg,h3 svg{margin:0!important;flex:none}
+.fx-tab,.fx-seg,.fx-chip,.fx-back{display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap}
+.fx-nav>svg{width:18px;height:18px}
+.fx-nav .mono{white-space:nowrap}
+h3:has(svg){display:flex;align-items:center;gap:10px}
+</style>
+</head>
+<body>
+<div style="width:480px;height:900px;box-sizing:border-box;overflow:hidden;background:#EEF0EC;color:#14171A;font-family:Onest,sans-serif;display:flex;flex-direction:column">
+  <div style="display:flex;align-items:center;gap:8px;padding:12px 14px;">
+    <div aria-hidden="true" style="width:28px;height:28px;border-radius:8px;background:#C6F24E;display:flex;align-items:center;justify-content:center;transform:rotate(-8deg);flex:none">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke-width="1.9" data-icon="magnet"><path d="M17 2H19.5C20.33 2 21 2.67 21 3.5V5.5C21 6.33 20.33 7 19.5 7H17M17 2H13C7.48 2 3 6.48 3 12C3 17.52 7.48 22 13 22H17M17 2V7M17 7H13C10.24 7 8 9.24 8 12C8 14.76 10.24 17 13 17H17M17 17H19.5C20.33 17 21 17.67 21 18.5V20.5C21 21.33 20.33 22 19.5 22H17M17 17V22" stroke-linecap="round" stroke-linejoin="round" stroke="#14171A"></path></svg>
+    </div>
+    <div style="flex-grow:1;display:flex;align-items:center;gap:8px;height:36px;padding:0 12px;border-radius:999px;background:#FFFFFF;border:0;min-width:0">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true" style="color:#555C61;flex:none"><circle cx="11.5" cy="11.5" r="9.5" stroke="currentColor"></circle><path d="M18.2 18.2L22 22" stroke-linecap="round" stroke="currentColor"></path></svg>
+      <label for="nq" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Search transfers</label>
+      <input id="nq" placeholder="Search" style="all:unset;flex-grow:1;min-width:0;font:400 13px Onest,sans-serif">
+    </div>
+    <button class="fx-btn" aria-label="Add Torrent" style="width:36px;padding:0;justify-content:center;background:#C6F24E;border-color:#C6F24E"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke-width="2.2" aria-hidden="true" data-icon="add"><path d="M4 12L20 12" stroke-linecap="round" stroke="currentColor"></path><path d="M12 4L12 20" stroke-linecap="round" stroke="currentColor"></path></svg></button>
+  </div>
+
+  <div style="display:flex;flex-wrap:wrap;gap:6px;padding:12px 14px 6px">
+    <button class="fx-chip" style="background:#14171A;color:#F2F3EE;border-color:#14171A"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true" style="flex:none;vertical-align:-3px;margin-right:6px" data-icon="list"><path d="M20 7L4 7" stroke-linecap="round" stroke="currentColor"></path>
+<path d="M15 12L4 12" stroke-linecap="round" stroke="currentColor"></path>
+<path d="M9 17H4" stroke-linecap="round" stroke="currentColor"></path></svg>All <span class="mono">42</span></button>
+    <button class="fx-chip" style=""><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true" style="flex:none;vertical-align:-3px;margin-right:6px" data-icon="download-minimalistic"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"><path d="M3 15C3 17.8284 3 19.2426 3.87868 20.1213C4.75736 21 6.17157 21 9 21H15C17.8284 21 19.2426 21 20.1213 20.1213C21 19.2426 21 17.8284 21 15"></path><path d="M12 3V16M8 11.625L12 16L16 11.625"></path></g></svg>Downloading <span class="mono">3</span></button>
+    <button class="fx-chip"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true" style="flex:none;vertical-align:-3px;margin-right:6px" data-icon="upload-minimalistic"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"><path d="M3 15C3 17.8284 3 19.2426 3.87868 20.1213C4.75736 21 6.17157 21 9 21H15C17.8284 21 19.2426 21 20.1213 20.1213C21 19.2426 21 17.8284 21 15"></path><path d="M12 16V3M8 7.375L12 3L16 7.375"></path></g></svg>Seeding <span class="mono">18</span></button>
+    <button class="fx-chip"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true" style="flex:none;vertical-align:-3px;margin-right:6px"><circle cx="12" cy="12" r="10" stroke-linecap="round" stroke="currentColor"></circle>
+<path d="M12 8V12L14.5 14.5" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"></path></svg>Waiting <span class="mono">2</span></button>
+    <button class="fx-chip"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true" style="flex:none;vertical-align:-3px;margin-right:6px"><path d="M6 22C4.11438 22 3.17157 22 2.58579 21.4142C2 20.8284 2 19.8856 2 18V6C2 4.11438 2 3.17157 2.58579 2.58579C3.17157 2 4.11438 2 6 2C7.88562 2 8.82843 2 9.41421 2.58579C10 3.17157 10 4.11438 10 6V18C10 19.8856 10 20.8284 9.41421 21.4142C8.82843 22 7.88562 22 6 22Z" stroke-linecap="round" stroke="currentColor"></path>
+<path d="M18 22C16.1144 22 15.1716 22 14.5858 21.4142C14 20.8284 14 19.8856 14 18V6C14 4.11438 14 3.17157 14.5858 2.58579C15.1716 2 16.1144 2 18 2C19.8856 2 20.8284 2 21.4142 2.58579C22 3.17157 22 4.11438 22 6V18C22 19.8856 22 20.8284 21.4142 21.4142C20.8284 22 19.8856 22 18 22Z" stroke-linecap="round" stroke="currentColor"></path></svg>Paused <span class="mono">6</span></button>
+    <button class="fx-chip" style="color:#B8430F"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true" style="flex:none;vertical-align:-3px;margin-right:6px"><circle cx="12" cy="12" r="10" stroke-linecap="round" stroke="currentColor"></circle>
+<path d="M12 7V13" stroke-linecap="round" stroke="currentColor"></path>
+<path d="M12 16H12.0001" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"></path></svg>Errors <span class="mono">1</span></button>
+  </div>
+
+  <div style="display:flex;flex-direction:column;gap:4px;padding:8px 10px">
+    
+      <div style="display:flex;flex-direction:column;gap:7px;padding:11px 12px;border-radius:14px;background:#DDEBB5">
+        <span style="display:flex;gap:8px;align-items:baseline">
+          <span style="flex-grow:1;min-width:0;font-size:13.5px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Tears of Steel (2012)</span>
+          <span style="font-size:12px;font-weight:600;color:#4A6600;white-space:nowrap"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke-width="1.7" aria-hidden="true" style="flex:none;vertical-align:-3px;margin-right:5px" data-icon="download-minimalistic"><path d="M3 15C3 17.8284 3 19.2426 3.87868 20.1213C4.75736 21 6.17157 21 9 21H15C17.8284 21 19.2426 21 20.1213 20.1213C21 19.2426 21 17.8284 21 15 M12 3V16M8 11.625L12 16L16 11.625" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"></path></svg>Downloading</span>
+        </span>
+        <span aria-hidden="true" style="height:6px;border-radius:999px;background:#DDE1DA;overflow:hidden"><span style="display:block;height:100%;width:33%;border-radius:999px;background:#9CC72C"></span></span>
+        <span class="mono" style="font-size:11.5px;color:#555C61">0.75 of 2.27 GB · 6.4 MB/s · 4 min</span>
+      </div>
+    
+      <div style="display:flex;flex-direction:column;gap:7px;padding:11px 12px;border-radius:14px;">
+        <span style="display:flex;gap:8px;align-items:baseline">
+          <span style="flex-grow:1;min-width:0;font-size:13.5px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">ubuntu-24.04.3-desktop-amd64.iso</span>
+          <span style="font-size:12px;font-weight:600;color:#4A6600;white-space:nowrap"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke-width="1.7" aria-hidden="true" style="flex:none;vertical-align:-3px;margin-right:5px" data-icon="download-minimalistic"><path d="M3 15C3 17.8284 3 19.2426 3.87868 20.1213C4.75736 21 6.17157 21 9 21H15C17.8284 21 19.2426 21 20.1213 20.1213C21 19.2426 21 17.8284 21 15 M12 3V16M8 11.625L12 16L16 11.625" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"></path></svg>Downloading</span>
+        </span>
+        <span aria-hidden="true" style="height:6px;border-radius:999px;background:#DDE1DA;overflow:hidden"><span style="display:block;height:100%;width:64%;border-radius:999px;background:#9CC72C"></span></span>
+        <span class="mono" style="font-size:11.5px;color:#555C61">11.8 MB/s · 3 min</span>
+      </div>
+    
+      <div style="display:flex;flex-direction:column;gap:7px;padding:11px 12px;border-radius:14px;">
+        <span style="display:flex;gap:8px;align-items:baseline">
+          <span style="flex-grow:1;min-width:0;font-size:13.5px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Fedora-Workstation-Live-43-1.6.x86_64.iso</span>
+          <span style="font-size:12px;font-weight:600;color:#1F68B8;white-space:nowrap"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke-width="1.7" aria-hidden="true" style="flex:none;vertical-align:-3px;margin-right:5px" data-icon="upload-minimalistic"><path d="M3 15C3 17.8284 3 19.2426 3.87868 20.1213C4.75736 21 6.17157 21 9 21H15C17.8284 21 19.2426 21 20.1213 20.1213C21 19.2426 21 17.8284 21 15 M12 16V3M8 7.375L12 3L16 7.375" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"></path></svg>Seeding</span>
+        </span>
+        <span aria-hidden="true" style="height:6px;border-radius:999px;background:#DDE1DA;overflow:hidden"><span style="display:block;height:100%;width:100%;border-radius:999px;background:#1F68B8"></span></span>
+        <span class="mono" style="font-size:11.5px;color:#555C61">↑ 1.4 MB/s · ratio 1.82</span>
+      </div>
+    
+  </div>
+
+  <!-- inspector moves below the list -->
+  <section aria-label="Selected transfer" style="margin:6px 10px 10px;padding:16px;border-radius:18px;background:#FFFFFF;border:0;display:flex;flex-direction:column;gap:12px;flex-grow:1;min-height:0">
+    <h2 style="margin:0;font:700 18px/1.15 'Bricolage Grotesque',sans-serif">Tears of Steel (2012)</h2>
+    <div role="tablist" aria-label="Inspector" style="display:flex;gap:2px;padding:3px;border-radius:999px;background:#EEF0EC;align-self:flex-start">
+      <button class="fx-tab" role="tab" aria-selected="false"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true" style="flex:none;vertical-align:-3px;margin-right:6px"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><circle cx="12" cy="12" r="10"></circle><path d="M12 17V11"></path><path stroke-linejoin="round" d="M12 8H12.0001"></path></g></svg>Overview</button>
+      <button class="fx-tab" role="tab" aria-selected="true" style="background:#14171A;color:#F2F3EE"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true" style="flex:none;vertical-align:-3px;margin-right:6px" data-icon="document"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><path d="M11 22H13C16.7712 22 18.6569 22 19.8284 20.8284C21 19.6569 21 17.7712 21 14V10C21 6.22876 21 4.34315 19.8284 3.17157C18.6569 2 16.7712 2 13 2H11C7.22876 2 5.34315 2 4.17157 3.17157C3 4.34315 3 6.22876 3 10V14C3 17.7712 3 19.6569 4.17157 20.8284C5.34315 22 7.22876 22 11 22Z"></path><path d="M8 10H16"></path><path d="M8 14H13"></path></g></svg>Files</button>
+      <button class="fx-tab" role="tab" aria-selected="false"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true" style="flex:none;vertical-align:-3px;margin-right:6px"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><circle cx="9" cy="6" r="4"></circle><path d="M15 9C16.6569 9 18 7.65685 18 6C18 4.34315 16.6569 3 15 3"></path><ellipse cx="9" cy="17" rx="7" ry="4"></ellipse><path d="M18 14C19.7542 14.3847 21 15.3589 21 16.5C21 17.5293 19.9863 18.4229 18.5 18.8704"></path></g></svg>Peers</button>
+      <button class="fx-tab" role="tab" aria-selected="false"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true" style="flex:none;vertical-align:-3px;margin-right:6px" data-icon="server"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><path d="M6 21H18C19.8856 21 20.8284 21 21.4142 20.4142C22 19.8284 22 18.8856 22 17C22 15.1144 22 14.1716 21.4142 13.5858C20.8284 13 19.8856 13 18 13H6C4.11438 13 3.17157 13 2.58579 13.5858C2 14.1716 2 15.1144 2 17C2 18.8856 2 19.8284 2.58579 20.4142C3.17157 21 4.11438 21 6 21Z"></path><path d="M6 10H18C19.8856 10 20.8284 10 21.4142 9.41421C22 8.82843 22 7.88562 22 6C22 4.11438 22 3.17157 21.4142 2.58579C20.8284 2 19.8856 2 18 2H6C4.11438 2 3.17157 2 2.58579 2.58579C2 3.17157 2 4.11438 2 6C2 7.88562 2 8.82843 2.58579 9.41421C3.17157 10 4.11438 10 6 10Z"></path><path d="M11 6H18"></path><path d="M6 6H8"></path><path d="M11 17H18"></path><path d="M6 17H8"></path></g></svg>Trackers</button>
+    </div>
+    
+      <div style="display:flex;align-items:center;gap:10px;padding:6px 0;">
+        <span style="flex-grow:1;min-width:0;display:flex;flex-direction:column;gap:3px">
+          <span style="font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">tears_of_steel_1080p.mkv</span>
+          <span class="mono" style="font-size:11px;color:#555C61">1.46 GB · 71%</span>
+        </span>
+        <label style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)" for="pri0">Priority for tears_of_steel_1080p.mkv</label>
+        <select id="pri0" class="fx-pri"><option>High</option><option>High</option><option>Normal</option><option>Low</option><option>Skip</option></select>
+      </div>
+    
+      <div style="display:flex;align-items:center;gap:10px;padding:6px 0;">
+        <span style="flex-grow:1;min-width:0;display:flex;flex-direction:column;gap:3px">
+          <span style="font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">making-of.mp4</span>
+          <span class="mono" style="font-size:11px;color:#555C61">812 MB · 12%</span>
+        </span>
+        <label style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)" for="pri1">Priority for making-of.mp4</label>
+        <select id="pri1" class="fx-pri"><option>Normal</option><option>High</option><option>Normal</option><option>Low</option><option>Skip</option></select>
+      </div>
+    
+      <div style="display:flex;align-items:center;gap:10px;padding:6px 0;">
+        <span style="flex-grow:1;min-width:0;display:flex;flex-direction:column;gap:3px">
+          <span style="font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">TOS-en.srt</span>
+          <span class="mono" style="font-size:11px;color:#555C61">42 KB · done</span>
+        </span>
+        <label style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)" for="pri2">Priority for TOS-en.srt</label>
+        <select id="pri2" class="fx-pri"><option>Normal</option><option>High</option><option>Normal</option><option>Low</option><option>Skip</option></select>
+      </div>
+    
+      <div style="display:flex;align-items:center;gap:10px;padding:6px 0;">
+        <span style="flex-grow:1;min-width:0;display:flex;flex-direction:column;gap:3px">
+          <span style="font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#6B7378">tears_of_steel_4k.mov</span>
+          <span class="mono" style="font-size:11px;color:#555C61">6.42 GB · skipped</span>
+        </span>
+        <label style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)" for="pri3">Priority for tears_of_steel_4k.mov</label>
+        <select id="pri3" class="fx-pri"><option>Skip</option><option>High</option><option>Normal</option><option>Low</option><option>Skip</option></select>
+      </div>
+    
+      <div style="display:flex;align-items:center;gap:10px;padding:6px 0;">
+        <span style="flex-grow:1;min-width:0;display:flex;flex-direction:column;gap:3px">
+          <span style="font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#6B7378">poster.png</span>
+          <span class="mono" style="font-size:11px;color:#555C61">6 MB · skipped</span>
+        </span>
+        <label style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)" for="pri4">Priority for poster.png</label>
+        <select id="pri4" class="fx-pri"><option>Skip</option><option>High</option><option>Normal</option><option>Low</option><option>Skip</option></select>
+      </div>
+    
+  </section>
+</div>
+</body>
+</html>

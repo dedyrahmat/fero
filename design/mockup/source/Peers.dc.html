@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Peers tab and expanded rate graphs</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&amp;family=Onest:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#C6F24E}a:hover{color:#E2FF8F}
+.fx-btn{font:500 13px/1 Onest,sans-serif;color:#ECEDE8;background:#262C31;border:0;border-radius:999px;height:34px;padding:0 14px;display:inline-flex;align-items:center;gap:8px;cursor:pointer}
+.fx-btn:focus-visible,.fx-tab:focus-visible{outline:2px solid #C6F24E;outline-offset:2px}
+.fx-tab{all:unset;font:500 13px/1 Onest,sans-serif;color:#A0A7AD;padding:9px 12px;border-radius:999px;cursor:pointer}
+.mono{font-family:'JetBrains Mono',monospace;font-variant-numeric:tabular-nums}
+.lbl{font:500 10.5px/1 'JetBrains Mono',monospace;letter-spacing:.08em;text-transform:uppercase;color:#A0A7AD}
+.pg{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) 110px 120px 84px 84px;gap:14px;align-items:center}
+.flag{font:500 10.5px/1 'JetBrains Mono',monospace;padding:4px 6px;border-radius:6px;background:#1C2024;color:#C9CDC6}
+.fx-btn{white-space:nowrap;gap:7px;justify-content:center;flex-shrink:0}
+.fx-btn svg,.fx-tab svg,.fx-seg svg,.fx-nav svg,.fx-chip svg,.fx-back svg,h3 svg{margin:0!important;flex:none}
+.fx-tab,.fx-seg,.fx-chip,.fx-back{display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap}
+.fx-nav>svg{width:18px;height:18px}
+.fx-nav .mono{white-space:nowrap}
+h3:has(svg){display:flex;align-items:center;gap:10px}
+</style>
+</helmet>
+<div style="width:1440px;height:900px;box-sizing:border-box;background:#0E1012;color:#ECEDE8;font-family:Onest,sans-serif;display:flex;flex-direction:column">
+  <div style="flex-grow:1;min-height:0;display:flex;gap:16px;padding:16px">
+    <!-- condensed list -->
+    <section aria-label="Transfers" style="flex:0 0 440px;display:flex;flex-direction:column;gap:6px">
+      <sc-for list="{{rows}}" as="r" hint-placeholder-count="6">
+        <div style="display:flex;flex-direction:column;gap:7px;padding:12px 14px;border-radius:14px;{{r.bg}}">
+          <span style="display:flex;gap:10px;align-items:baseline">
+            <span style="flex-grow:1;min-width:0;font-size:13.5px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{r.name}}</span>
+            <span style="font-size:12px;font-weight:600;color:{{r.color}}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke-width="1.7" aria-hidden="true" style="flex:none;vertical-align:-3px;margin-right:5px"><path d="{{r.icon}}" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"></path></svg>{{r.state}}</span>
+          </span>
+          <span aria-hidden="true" style="display:grid;grid-template-columns:repeat(32,minmax(0,1fr));gap:2px;height:7px">
+            <sc-for list="{{r.pieces}}" as="p" hint-placeholder-count="32"><span style="border-radius:1.5px;background:{{p.bg}}"></span></sc-for>
+          </span>
+        </div>
+      </sc-for>
+    </section>
+
+    <!-- Peers -->
+    <aside aria-label="Selected transfer" style="flex:1 1 auto;min-width:0;padding:20px;border-radius:20px;background:#15181B;border:0;display:flex;flex-direction:column;gap:16px">
+      <div style="display:flex;align-items:flex-end;gap:16px">
+        <div style="display:flex;flex-direction:column;gap:8px;flex-grow:1;min-width:0">
+          <span class="lbl" style="color:#C6F24E">Downloading · 48 peers of 312</span>
+          <h2 style="margin:0;font:700 22px/1.15 'Bricolage Grotesque',sans-serif">ubuntu-24.04.3-desktop-amd64.iso</h2>
+        </div>
+        <div role="tablist" aria-label="Inspector" style="display:flex;gap:4px;padding:4px;border-radius:999px;background:#0E1012">
+          <button class="fx-tab" role="tab" aria-selected="false"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true" style="flex:none;vertical-align:-3px;margin-right:6px"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><circle cx="12" cy="12" r="10"></circle><path d="M12 17V11"></path><path stroke-linejoin="round" d="M12 8H12.0001"></path></g></svg>Overview</button>
+          <button class="fx-tab" role="tab" aria-selected="false"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true" style="flex:none;vertical-align:-3px;margin-right:6px"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><path d="M11 22H13C16.7712 22 18.6569 22 19.8284 20.8284C21 19.6569 21 17.7712 21 14V10C21 6.22876 21 4.34315 19.8284 3.17157C18.6569 2 16.7712 2 13 2H11C7.22876 2 5.34315 2 4.17157 3.17157C3 4.34315 3 6.22876 3 10V14C3 17.7712 3 19.6569 4.17157 20.8284C5.34315 22 7.22876 22 11 22Z"></path><path d="M8 10H16"></path><path d="M8 14H13"></path></g></svg>Files</button>
+          <button class="fx-tab" role="tab" aria-selected="true" style="background:#ECEDE8;color:#0E1012"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true" style="flex:none;vertical-align:-3px;margin-right:6px"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><circle cx="9" cy="6" r="4"></circle><path d="M15 9C16.6569 9 18 7.65685 18 6C18 4.34315 16.6569 3 15 3"></path><ellipse cx="9" cy="17" rx="7" ry="4"></ellipse><path d="M18 14C19.7542 14.3847 21 15.3589 21 16.5C21 17.5293 19.9863 18.4229 18.5 18.8704"></path></g></svg>Peers</button>
+          <button class="fx-tab" role="tab" aria-selected="false"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true" style="flex:none;vertical-align:-3px;margin-right:6px"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><path d="M6 21H18C19.8856 21 20.8284 21 21.4142 20.4142C22 19.8284 22 18.8856 22 17C22 15.1144 22 14.1716 21.4142 13.5858C20.8284 13 19.8856 13 18 13H6C4.11438 13 3.17157 13 2.58579 13.5858C2 14.1716 2 15.1144 2 17C2 18.8856 2 19.8284 2.58579 20.4142C3.17157 21 4.11438 21 6 21Z"></path><path d="M6 10H18C19.8856 10 20.8284 10 21.4142 9.41421C22 8.82843 22 7.88562 22 6C22 4.11438 22 3.17157 21.4142 2.58579C20.8284 2 19.8856 2 18 2H6C4.11438 2 3.17157 2 2.58579 2.58579C2 3.17157 2 4.11438 2 6C2 7.88562 2 8.82843 2.58579 9.41421C3.17157 10 4.11438 10 6 10Z"></path><path d="M11 6H18"></path><path d="M6 6H8"></path><path d="M11 17H18"></path><path d="M6 17H8"></path></g></svg>Trackers</button>
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <span style="font-size:12.5px;padding:7px 11px;border-radius:999px;background:#1C2024"><b class="mono" style="font-weight:500">31</b> seeds</span>
+        <span style="font-size:12.5px;padding:7px 11px;border-radius:999px;background:#1C2024"><b class="mono" style="font-weight:500">17</b> peers</span>
+        <span style="font-size:12.5px;padding:7px 11px;border-radius:999px;background:#1C2024"><b class="mono" style="font-weight:500">44</b> encrypted</span>
+        <span style="font-size:12.5px;padding:7px 11px;border-radius:999px;background:#1C2024">via VPN · utun3</span>
+        <span style="flex-grow:1"></span>
+        <button class="fx-btn"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true" style="flex:none;vertical-align:-3px;"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"><path d="M16 18L16 6M12 10.125L16 6L20 10.125"></path><path d="M8 6L8 18M4 13.875L8 18L12 13.875"></path></g></svg>Sort · Down rate</button>
+      </div>
+      <div style="display:flex;flex-direction:column;border-radius:14px;border:0;overflow:hidden">
+        <div class="pg" style="padding:10px 14px;background:#121518">
+          <span class="lbl">Address</span><span class="lbl">Client</span><span class="lbl">Flags</span><span class="lbl">Has</span><span class="lbl" style="text-align:right">Down</span><span class="lbl" style="text-align:right">Up</span>
+        </div>
+        <sc-for list="{{peers}}" as="p" hint-placeholder-count="9">
+          <div class="pg" style="padding:9px 14px;">
+            <span class="mono" style="font-size:12px">{{p.addr}}</span>
+            <span style="font-size:12.5px;color:#C9CDC6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{p.client}}</span>
+            <span style="display:flex;gap:4px"><sc-for list="{{p.flags}}" as="f" hint-placeholder-count="2"><span class="flag">{{f}}</span></sc-for></span>
+            <span style="display:flex;align-items:center;gap:8px"><span aria-hidden="true" style="flex-grow:1;height:5px;border-radius:999px;background:#262B30;overflow:hidden"><span style="display:block;height:100%;width:{{p.has}};background:{{p.hasColor}}"></span></span><span class="mono" style="font-size:11px;width:34px;text-align:right">{{p.has}}</span></span>
+            <span class="mono" style="font-size:12px;text-align:right">{{p.down}}</span>
+            <span class="mono" style="font-size:12px;text-align:right;color:#A0A7AD">{{p.up}}</span>
+          </div>
+        </sc-for>
+      </div>
+    </aside>
+  </div>
+
+  <!-- expanded footer -->
+  <footer aria-label="Library rates" style="flex:0 0 auto;display:flex;flex-direction:column;gap:14px;padding:16px 20px 18px;background:#121518">
+    <div style="display:flex;align-items:center;gap:16px">
+      <span class="mono" style="font-size:12px;color:#A0A7AD">9 of 42 transfers</span>
+      <span style="flex-grow:1"></span>
+      <span class="lbl">Last 60 seconds · whole library</span>
+      <button class="fx-btn" aria-label="Collapse rate graphs" style="width:28px;height:28px;padding:0;justify-content:center;background:transparent;border-color:transparent;color:#A0A7AD"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke-width="1.8" aria-hidden="true"><path d="M19 9L12 15L5 9" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"></path></svg></button>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px">
+      <sc-for list="{{graphs}}" as="g" hint-placeholder-count="2">
+        <div style="display:flex;gap:16px;align-items:stretch">
+          <div style="display:flex;flex-direction:column;justify-content:space-between;width:150px;flex:none">
+            <span style="font-size:13px;font-weight:600;color:{{g.color}}">{{g.label}}</span>
+            <span class="mono" style="font-size:26px;font-weight:500;letter-spacing:-.02em">{{g.now}}</span>
+            <span class="mono" style="font-size:11.5px;color:#A0A7AD">peak {{g.peak}}</span>
+          </div>
+          <div role="img" aria-label="{{g.aria}}" style="flex-grow:1;display:flex;align-items:flex-end;gap:2px;height:92px;padding-top:4px;background:repeating-linear-gradient(0deg,transparent 0 22px,#1A1E21 22px 23px)">
+            <sc-for list="{{g.bars}}" as="b" hint-placeholder-count="60"><span style="flex:1 1 0;border-radius:2px 2px 0 0;background:{{g.color}};opacity:{{b.o}};height:{{b.h}}"></span></sc-for>
+          </div>
+        </div>
+      </sc-for>
+    </div>
+  </footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  baseVals() {
+    var C = { dl: '#C6F24E', seed: '#73B8FF', wait: '#E8C766', pause: '#8C949A', empty: '#262B30' };
+    function strip(pct, col, s) { var o = []; for (var i = 0; i < 32; i++) o.push({ bg: ((i * 37 + s * 11) % 100) < pct ? col : C.empty }); return o; }
+    var rows = [
+      ['ubuntu-24.04.3-desktop-amd64.iso', 'Downloading', 'dl', 64, 'background:#222D18'],
+      ['enwiki-20261101-pages-articles.xml.bz2', 'Downloading', 'dl', 22],
+      ['Fedora-Workstation-Live-43-1.6.x86_64.iso', 'Seeding', 'seed', 100],
+      ['Sintel (2010) · 4K', 'Waiting', 'wait', 41],
+      ['planet-261116.osm.pbf', 'Paused', 'pause', 9],
+      ['debian-13.2.0-amd64-netinst.iso', 'Seeding', 'seed', 100]
+    ].map(function (r, i) { return { name: r[0], state: r[1], color: C[r[2]], pieces: strip(r[3], C[r[2]], i), bg: r[4] || '' }; });
+    var peers = [
+      ['203.0.113.42:51413', 'Transmission 4.0.6', ['SEED', 'ENC'], 100, '2.4 MB/s', '0 B/s'],
+      ['198.51.100.7:6881', 'qBittorrent 5.1.2', ['SEED', 'uTP'], 100, '1.9 MB/s', '12 KB/s'],
+      ['[2001:db8::1f]:6881', 'libtorrent 2.1.2', ['SEED', 'ENC'], 100, '1.6 MB/s', '0 B/s'],
+      ['192.0.2.118:40112', 'Deluge 2.2.0', ['ENC'], 81, '980 KB/s', '140 KB/s'],
+      ['203.0.113.201:6889', 'qBittorrent 5.0.4', ['SEED'], 100, '870 KB/s', '0 B/s'],
+      ['198.51.100.64:51000', 'Transmission 4.0.6', ['ENC', 'uTP'], 47, '410 KB/s', '96 KB/s'],
+      ['192.0.2.33:6881', 'Fero 0.4.0', ['ENC'], 62, '300 KB/s', '88 KB/s'],
+      ['203.0.113.9:58233', 'rTorrent 0.10.0', ['SEED'], 100, '210 KB/s', '0 B/s'],
+      ['198.51.100.150:6881', 'libtorrent 2.0.11', ['ENC'], 12, '0 B/s', '76 KB/s']
+    ].map(function (p) { return { addr: p[0], client: p[1], flags: p[2], has: p[3] + '%', hasColor: p[3] === 100 ? C.seed : C.dl, down: p[4], up: p[5] }; });
+    function bars(base, amp, f) {
+      var o = [];
+      for (var k = 0; k < 60; k++) { var h = base + Math.round(amp * Math.sin(k / f) + amp * 0.4 * Math.sin(k * 1.9)); o.push({ h: Math.max(8, Math.min(100, h)) + '%', o: k > 55 ? 1 : 0.6 }); }
+      return o;
+    }
+    var graphs = [
+      { label: '↓ Download', color: C.dl, now: '17.0 MB/s', peak: '21.6 MB/s', bars: bars(62, 22, 5), aria: 'Library download rate over the last minute, now 17.0 megabytes per second, peak 21.6' },
+      { label: '↑ Upload', color: C.seed, now: '2.4 MB/s', peak: '3.8 MB/s', bars: bars(40, 18, 7), aria: 'Library upload rate over the last minute, now 2.4 megabytes per second, peak 3.8' }
+    ];
+    return { rows: rows, peers: peers, graphs: graphs };
+  }
+  renderVals() {
+    var ICONS = {"JetBrains Mono":"M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0 M12 17V11 M12 8H12.0001","Bricolage Grotesque":"M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0 M12 17V11 M12 8H12.0001","Downloading":"M3 15C3 17.8284 3 19.2426 3.87868 20.1213C4.75736 21 6.17157 21 9 21H15C17.8284 21 19.2426 21 20.1213 20.1213C21 19.2426 21 17.8284 21 15 M12 3V16M8 11.625L12 16L16 11.625","Fedora-Workstation-Live-43-1.6.x86_64.iso":"M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0 M12 17V11 M12 8H12.0001","Seeding":"M3 15C3 17.8284 3 19.2426 3.87868 20.1213C4.75736 21 6.17157 21 9 21H15C17.8284 21 19.2426 21 20.1213 20.1213C21 19.2426 21 17.8284 21 15 M12 16V3M8 7.375L12 3L16 7.375","Sintel (2010) · 4K":"M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0 M12 17V11 M12 8H12.0001","Waiting":"M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0 M12 8V12L14.5 14.5","Paused":"M6 22C4.11438 22 3.17157 22 2.58579 21.4142C2 20.8284 2 19.8856 2 18V6C2 4.11438 2 3.17157 2.58579 2.58579C3.17157 2 4.11438 2 6 2C7.88562 2 8.82843 2 9.41421 2.58579C10 3.17157 10 4.11438 10 6V18C10 19.8856 10 20.8284 9.41421 21.4142C8.82843 22 7.88562 22 6 22Z M18 22C16.1144 22 15.1716 22 14.5858 21.4142C14 20.8284 14 19.8856 14 18V6C14 4.11438 14 3.17157 14.5858 2.58579C15.1716 2 16.1144 2 18 2C19.8856 2 20.8284 2 21.4142 2.58579C22 3.17157 22 4.11438 22 6V18C22 19.8856 22 20.8284 21.4142 21.4142C20.8284 22 19.8856 22 18 22Z","Transmission 4.0.6":"M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0 M12 17V11 M12 8H12.0001","SEED":"M3 15C3 17.8284 3 19.2426 3.87868 20.1213C4.75736 21 6.17157 21 9 21H15C17.8284 21 19.2426 21 20.1213 20.1213C21 19.2426 21 17.8284 21 15 M12 16V3M8 7.375L12 3L16 7.375","ENC":"M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0 M12 17V11 M12 8H12.0001","Deluge 2.2.0":"M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0 M12 17V11 M12 8H12.0001","Fero 0.4.0":"M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0 M12 17V11 M12 8H12.0001","All":"M20 7L4 7 M15 12L4 12 M9 17H4","Completed":"M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0 M8.5 12.5L10.5 14.5L15.5 9.5","Errors":"M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0 M12 7V13 M12 16H12.0001","Direct":"M10.0464 14C8.54044 12.4882 8.67609 9.90087 10.3494 8.22108L15.197 3.35462C16.8703 1.67483 19.4476 1.53865 20.9536 3.05046C22.4596 4.56228 22.3239 7.14956 20.6506 8.82935L18.2268 11.2626 M13.9536 10C15.4596 11.5118 15.3239 14.0991 13.6506 15.7789L11.2268 18.2121L8.80299 20.6454C7.12969 22.3252 4.55237 22.4613 3.0464 20.9495C1.54043 19.4377 1.67609 16.8504 3.34939 15.1706L5.77323 12.7373","SOCKS5":"M6 21H18C19.8856 21 20.8284 21 21.4142 20.4142C22 19.8284 22 18.8856 22 17C22 15.1144 22 14.1716 21.4142 13.5858C20.8284 13 19.8856 13 18 13H6C4.11438 13 3.17157 13 2.58579 13.5858C2 14.1716 2 15.1144 2 17C2 18.8856 2 19.8284 2.58579 20.4142C3.17157 21 4.11438 21 6 21Z M6 10H18C19.8856 10 20.8284 10 21.4142 9.41421C22 8.82843 22 7.88562 22 6C22 4.11438 22 3.17157 21.4142 2.58579C20.8284 2 19.8856 2 18 2H6C4.11438 2 3.17157 2 2.58579 2.58579C2 3.17157 2 4.11438 2 6C2 7.88562 2 8.82843 2.58579 9.41421C3.17157 10 4.11438 10 6 10Z M11 6H18 M6 6H8 M11 17H18 M6 17H8","VPN":"M21 11.9914C21 11.4234 21 10.8996 21 10.4167C21 7.21907 21 5.62028 20.6225 5.08241C20.245 4.54454 18.7417 4.02996 15.7351 3.00079L15.1623 2.80472C13.595 2.26824 12.8114 2 12 2C11.1886 2 10.405 2.26824 8.83772 2.80472L8.26491 3.00079C5.25832 4.02996 3.75503 4.54454 3.37752 5.08241C3 5.62028 3 7.21907 3 10.4167C3 10.8996 3 11.4234 3 11.9914C3 17.6294 7.23896 20.3655 9.89856 21.5273C10.62 21.8424 10.9807 22 12 22C13.0193 22 13.38 21.8424 14.1014 21.5273C16.761 20.3655 21 17.6294 21 11.9914Z M9.5 12.4L10.9286 14L14.5 10","Downloads":"M3 15C3 17.8284 3 19.2426 3.87868 20.1213C4.75736 21 6.17157 21 9 21H15C17.8284 21 19.2426 21 20.1213 20.1213C21 19.2426 21 17.8284 21 15 M12 3V16M8 11.625L12 16L16 11.625","Appearance":"M6 22C4.59987 22 3.8998 22 3.36502 21.7275C2.89462 21.4878 2.51217 21.1054 2.27248 20.635C2 20.1002 2 19.4001 2 18V6C2 4.59987 2 3.8998 2.27248 3.36502C2.51217 2.89462 2.89462 2.51217 3.36502 2.27248C3.8998 2 4.59987 2 6 2C7.40013 2 8.1002 2 8.63498 2.27248C9.10538 2.51217 9.48783 2.89462 9.72752 3.36502C10 3.8998 10 4.59987 10 6V18C10 19.4001 10 20.1002 9.72752 20.635C9.48783 21.1054 9.10538 21.4878 8.63498 21.7275C8.1002 22 7.40013 22 6 22Z M7 19H5 M11.1716 7.07109L13.3137 4.929C14.3037 3.93896 14.7987 3.44394 15.3695 3.25847C15.8717 3.09532 16.4125 3.09532 16.9146 3.25847C17.4855 3.44394 17.9805 3.93896 18.9705 4.929C19.9606 5.91904 20.4556 6.41406 20.6411 6.98489C20.8042 7.48699 20.8042 8.02786 20.6411 8.52997C20.4556 9.10079 19.9606 9.59581 18.9705 10.5859L10 19.5564L10 9.89952C10 9.08202 10 8.67327 10.1522 8.30573C10.3045 7.93818 10.5935 7.64915 11.1716 7.07109Z M6 22L18 22C19.4001 22 20.1002 22 20.635 21.7275C21.1054 21.4878 21.4878 21.1054 21.7275 20.635C22 20.1002 22 19.4001 22 18C22 16.5999 22 15.8998 21.7275 15.365C21.4878 14.8946 21.1054 14.5122 20.635 14.2725C20.1002 14 19.4001 14 18 14H15.5","Network & remote access":"M22 12C22 13.3132 21.7413 14.6136 21.2388 15.8268C20.7362 17.0401 19.9997 18.1425 19.0711 19.0711C18.1425 19.9997 17.0401 20.7362 15.8268 21.2388C14.6136 21.7413 13.3132 22 12 22C10.6868 22 9.38642 21.7413 8.17317 21.2388C6.95991 20.7362 5.85752 19.9997 4.92893 19.0711C4.00035 18.1425 3.26375 17.0401 2.7612 15.8268C2.25866 14.6136 2 13.3132 2 12C2 10.6868 2.25866 9.38642 2.76121 8.17316C3.26375 6.95991 4.00035 5.85752 4.92893 4.92893C5.85752 4.00035 6.95991 3.26375 8.17317 2.7612C9.38642 2.25866 10.6868 2 12 2C13.3132 2 14.6136 2.25866 15.8268 2.76121C17.0401 3.26375 18.1425 4.00035 19.0711 4.92893C19.9997 5.85752 20.7362 6.95991 21.2388 8.17317C21.7413 9.38642 22 10.6868 22 12L22 12Z M16 12C16 13.3132 15.8965 14.6136 15.6955 15.8268C15.4945 17.0401 15.1999 18.1425 14.8284 19.0711C14.457 19.9997 14.016 20.7362 13.5307 21.2388C13.0454 21.7413 12.5253 22 12 22C11.4747 22 10.9546 21.7413 10.4693 21.2388C9.98396 20.7362 9.54301 19.9997 9.17157 19.0711C8.80014 18.1425 8.5055 17.0401 8.30448 15.8268C8.10346 14.6136 8 13.3132 8 12C8 10.6868 8.10346 9.38642 8.30448 8.17316C8.5055 6.95991 8.80014 5.85752 9.17157 4.92893C9.54301 4.00035 9.98396 3.26375 10.4693 2.7612C10.9546 2.25866 11.4747 2 12 2C12.5253 2 13.0454 2.25866 13.5307 2.76121C14.016 3.26375 14.457 4.00035 14.8284 4.92893C15.1999 5.85752 15.4945 6.95991 15.6955 8.17317C15.8965 9.38642 16 10.6868 16 12L16 12Z M2 12H22","Automation & startup":"M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0 M12 8V12L14.5 14.5","Import library":"M4 12C4 16.4183 7.58172 20 12 20C16.4183 20 20 16.4183 20 12 M12 4L12 14M9 11L12 14L15 11","About Fero":"M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0 M12 17V11 M12 8H12.0001"};
+    var v = this.baseVals();
+    Object.keys(v).forEach(function(key){if(Array.isArray(v[key]))v[key].forEach(function(i){var k=i&&[i.state,i.status,i.result,i.label,i.name].find(function(x){return ICONS[x]});if(k)i.icon=ICONS[k];});});
+    return v;
+  }
+}
+</script>
+</body>
+</html>

@@ -11,6 +11,8 @@ pub(crate) mod ffi {
         wanted: i64,
         remaining: i64,
         peers: i32,
+        known_peers: i32,
+        seeds: i32,
         destination: String,
         state: String,
         error: String,
@@ -19,6 +21,7 @@ pub(crate) mod ffi {
         has_metadata: bool,
         downloaded: i64,
         uploaded: i64,
+        row_pieces: Vec<u8>,
     }
 
     #[derive(Debug)]
@@ -26,7 +29,13 @@ pub(crate) mod ffi {
         total: u32,
         have: u32,
         piece_size: u32,
+        available_copies_milli: i64,
         // Each cell is missing (0), partial or mixed (1), or complete (2).
+        cells: Vec<u8>,
+    }
+
+    struct PieceStrip {
+        id: i64,
         cells: Vec<u8>,
     }
 
@@ -36,6 +45,8 @@ pub(crate) mod ffi {
         client: String,
         transport: String,
         seed: bool,
+        progress_ppm: i32,
+        encryption: String,
         download_rate: i32,
         upload_rate: i32,
         downloaded: i64,
@@ -44,6 +55,7 @@ pub(crate) mod ffi {
     struct Tracker {
         url: String,
         tier: u8,
+        next_announce_secs: i64,
         status: String,
         error: String,
     }
@@ -75,6 +87,14 @@ pub(crate) mod ffi {
         bytes: Vec<u8>,
     }
 
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    struct NetworkInterface {
+        id: String,
+        name: String,
+        address: String,
+        connected: bool,
+    }
+
     struct ResumeData {
         id: i64,
         bytes: Vec<u8>,
@@ -99,7 +119,11 @@ pub(crate) mod ffi {
         fn new_engine(options: &EngineOptions) -> Result<UniquePtr<Engine>>;
         fn set_network_ready(self: Pin<&mut Engine>, ready: bool) -> Result<()>;
         type HttpRequest;
-        fn request_feed(self: &Engine, url: &str) -> Result<UniquePtr<HttpRequest>>;
+        fn request_feed(
+            self: &Engine,
+            url: &str,
+            trusted_host: &str,
+        ) -> Result<UniquePtr<HttpRequest>>;
         fn poll(self: Pin<&mut HttpRequest>) -> Result<HttpResponse>;
         fn vpn_status(
             self: Pin<&mut Engine>,
@@ -107,6 +131,8 @@ pub(crate) mod ffi {
             dns_configured: bool,
         ) -> Result<String>;
         fn suspend_for_network_restart(self: Pin<&mut Engine>) -> Result<()>;
+        fn network_interfaces() -> Result<Vec<NetworkInterface>>;
+        fn available_space(path: &str) -> Result<u64>;
         fn inspect_torrent(source: &[u8]) -> Result<Vec<TorrentFile>>;
         fn torrent_hashes(source: &[u8], magnet: bool) -> Result<TorrentHashes>;
         fn add(
@@ -118,11 +144,14 @@ pub(crate) mod ffi {
             skipped_files: &[u32],
             options: AddOptions,
         ) -> Result<bool>;
+        fn library_hashes(self: &Engine) -> Result<Vec<TorrentHashes>>;
         fn fetch_metadata(self: Pin<&mut Engine>, magnet: &str, destination: &str) -> Result<()>;
         fn metadata(self: &Engine) -> Result<Vec<TorrentFile>>;
         fn files(self: &Engine, id: i64) -> Result<Vec<TorrentFile>>;
+        fn row_pieces(self: &Engine, ids: &[i64]) -> Result<Vec<PieceStrip>>;
         fn pieces(self: &Engine, id: i64) -> Result<PieceMap>;
         fn peers(self: &Engine, id: i64) -> Result<Vec<Peer>>;
+        fn dht_status(self: &Engine, id: i64) -> Result<String>;
         fn trackers(self: &Engine, id: i64) -> Result<Vec<Tracker>>;
         fn reannounce(self: Pin<&mut Engine>, id: i64) -> Result<()>;
         fn force_recheck(self: Pin<&mut Engine>, id: i64) -> Result<()>;

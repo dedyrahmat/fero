@@ -5,6 +5,7 @@ fn main() {
     println!("cargo:rerun-if-changed=src/bridge.rs");
     println!("cargo:rerun-if-changed=native/engine.h");
     println!("cargo:rerun-if-changed=native/engine.cc");
+    println!("cargo:rerun-if-changed=native/windows/interface_names.h");
 
     let mut bridge = cxx_build::bridge("src/bridge.rs");
     bridge.file("native/engine.cc").include(".").std("c++17");
@@ -27,6 +28,8 @@ fn main() {
         detect_strict_interface(&[prefix.join("include")]);
         watch_native_library(&[prefix.join("lib")]);
         bridge
+            // Without it Boost hides libtorrent's throwing APIs and C++ errors cannot unwind.
+            .flag("/EHsc")
             .define("_WIN32_WINNT", "0x0A00")
             .define("WIN32_LEAN_AND_MEAN", None)
             .define("TORRENT_LINKING_SHARED", None)
@@ -46,6 +49,7 @@ fn main() {
         );
         println!("cargo:rustc-link-lib=dylib=torrent-rasterbar");
         println!("cargo:rustc-link-lib=dylib=ws2_32");
+        println!("cargo:rustc-link-lib=dylib=iphlpapi");
         return;
     }
 
@@ -88,7 +92,9 @@ fn embed_windows_icon() {
 
 fn detect_strict_interface(include_paths: &[std::path::PathBuf]) {
     for directory in include_paths {
-        if directory.join("libtorrent/fero_http.hpp").is_file() {
+        if std::fs::read_to_string(directory.join("libtorrent/fero_http.hpp"))
+            .is_ok_and(|header| header.contains("#define FERO_LIBTORRENT_HTTP_POLICY 1"))
+        {
             println!("cargo:rustc-cfg=fero_routed_http");
         }
         let settings = directory.join("libtorrent/settings_pack.hpp");

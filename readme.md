@@ -4,9 +4,9 @@
 
 [Features](#features) · [Screenshots](#screenshots) · [Getting started](#getting-started) · [Release status](#release-status)
 
-![Fero on macOS showing a live download, status filters, and the transfer inspector in dark mode](docs/screenshots/transfer-library.png)
+![Fero’s transfer library in dark mode with status filters, live transfer rows, and the inspector Overview](docs/screenshots/transfer-library.png)
 
-*Transfer library on macOS · Dark appearance*
+*Freight design board with simulated transfers.*
 
 ## Features
 
@@ -21,11 +21,19 @@
 
 ## Screenshots
 
-**Add Torrent on macOS · Light appearance** — Review the file list, check the full save path, and choose a destination before adding.
+**Add Torrent.** Review the file list, check the full save path, and choose a destination before adding.
 
-![Fero’s Add Torrent dialog in light mode showing a selected file, its save path, and the Start paused option](docs/screenshots/add-torrent.png)
+![Fero’s Add Torrent dialog in dark mode showing a selected file list, its save path, free space, and the Start paused option](docs/screenshots/add-torrent.png)
 
-The [interactive desktop mockup](design/fero-desktop.html) shows more layouts with simulated transfers.
+**Light mode and the inspector.** Select several transfers at once and open the Trackers tab for announce status.
+
+![Fero in light mode with a collapsed sidebar and the inspector Trackers tab](docs/screenshots/inspector-light.png)
+
+**Phone control.** Add, view, pause, and resume torrents from a browser on your local network.
+
+<img src="docs/screenshots/phone.png" alt="Fero’s phone page listing transfers with pause and resume controls" width="260">
+
+These are the [Freight design boards](design/mockup/README.md), with simulated transfers.
 
 ## Getting started
 
@@ -45,6 +53,6 @@ Fero is in development. Desktop workflows have been tested on Intel macOS and Fe
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for local checks and pull requests, and [SECURITY.md](SECURITY.md) to report a vulnerability privately.
 
-Fero’s original work is licensed under the [MIT License](LICENSE). Third-party material retains its own terms, including the [Solar icon attribution](design/icons/ATTRIBUTION.md), the [DM Sans](design/fonts/DM-Sans-OFL.txt) and [Instrument Sans](design/fonts/Instrument-Sans-OFL.txt) font licenses, the [GPUI example license](src/GPUI-LICENSE-APACHE) for the adapted text field, and the [libtorrent notices](docs/licenses/libtorrent-2.1.2.txt) for upstream code in the native patches. See [dependency notices](docs/licenses/) for other bundled components.
+Fero’s original work is licensed under the [MIT License](LICENSE). Third-party material retains its own terms, including the [Solar icon attribution](design/icons/ATTRIBUTION.md), the [Bricolage Grotesque](design/fonts/Bricolage-Grotesque-OFL.txt), [Onest](design/fonts/Onest-OFL.txt), and [JetBrains Mono](design/fonts/JetBrains-Mono-OFL.txt) font licenses, the [GPUI example license](src/GPUI-LICENSE-APACHE) for the adapted text field, and the [libtorrent notices](docs/licenses/libtorrent-2.1.2.txt) for upstream code in the native patches. See [dependency notices](docs/licenses/) for other bundled components.
 
 *Fero* (FEH-roh) is Latin for “to carry, bring, bear.”

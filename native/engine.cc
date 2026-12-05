@@ -15,11 +15,13 @@
 #if __has_include(<libtorrent/fero_http.hpp>)
 #include <libtorrent/fero_http.hpp>
 #endif
-#ifdef FERO_LIBTORRENT_STRICT_INTERFACE
 #include <libtorrent/aux_/enum_net.hpp>
+#ifdef _WIN32
+#include "windows/interface_names.h"
 #endif
 #include <algorithm>
 #include <chrono>
+#include <filesystem>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -167,16 +169,18 @@ HttpResponse HttpRequest::poll() {
     return {true, std::move(result)};
 }
 
-std::unique_ptr<HttpRequest> Engine::request_feed(rust::Str url) const {
-#ifdef FERO_LIBTORRENT_HTTP_HPP
+std::unique_ptr<HttpRequest> Engine::request_feed(rust::Str url, rust::Str trusted_host) const {
+#ifdef FERO_LIBTORRENT_HTTP_POLICY
     auto completion = std::make_shared<std::promise<FeedResponse>>();
     auto response = completion->get_future();
-    lt::fero_fetch_feed(session_, std::string(url), [completion](std::string error, std::vector<char> body) {
+    lt::fero_fetch_feed(session_, std::string(url), std::string(trusted_host),
+        [completion](std::string error, std::vector<char> body) {
         completion->set_value({std::move(error), std::move(body)});
     });
     return std::make_unique<HttpRequest>(std::move(response));
 #else
     (void)url;
+    (void)trusted_host;
     throw std::runtime_error("Feed fetching requires Fero's routed HTTP patch");
 #endif
 }
@@ -201,14 +205,42 @@ static rust::Vec<TorrentFile> list_files(
     return result;
 }
 
+rust::Vec<NetworkInterface> network_interfaces() {
+    lt::io_context io;
+    lt::error_code error;
+    auto const interfaces = lt::aux::enum_net_interfaces(io, error);
+    if (error) throw std::runtime_error(error.message());
+#ifdef _WIN32
+    auto const names = windows_interface_names();
+#endif
+    rust::Vec<NetworkInterface> result;
+    for (auto const& adapter : interfaces) {
+        if (adapter.name[0] == '\0' || adapter.interface_address.is_unspecified()) continue;
+        std::string name = adapter.name;
+#ifdef _WIN32
+        auto const friendly = names.find(adapter.name);
+        if (friendly != names.end()) name = friendly->second;
+#endif
+        auto const state = adapter.state;
+        auto const connected = bool(adapter.flags & lt::aux::if_flags::up) && adapter.preferred
+            && (state == lt::aux::if_state::up || state == lt::aux::if_state::unknown);
+        result.push_back({rust::String::lossy(adapter.name), rust::String::lossy(name),
+            adapter.interface_address.to_string(), connected});
+    }
+    return result;
+}
+
+uint64_t available_space(rust::Str path) {
+    auto const available = std::filesystem::space(std::filesystem::u8path(std::string(path))).available;
+    if (available == static_cast<uintmax_t>(-1)) throw std::runtime_error("Free space unavailable");
+    return available;
+}
+
 rust::Vec<TorrentFile> inspect_torrent(rust::Slice<const uint8_t> source) {
     return list_files(*lt::load_torrent_buffer(bytes(source)).ti);
 }
 
-TorrentHashes torrent_hashes(rust::Slice<const uint8_t> source, bool magnet) {
-    auto const hashes = magnet
-        ? lt::parse_magnet_uri(lt::string_view(reinterpret_cast<char const*>(source.data()), source.size())).info_hashes
-        : lt::load_torrent_buffer(bytes(source)).info_hashes;
+static TorrentHashes export_hashes(lt::info_hash_t const& hashes) {
     TorrentHashes result;
     if (hashes.has_v1()) {
         for (auto byte : hashes.v1) result.v1.push_back(byte);
@@ -217,6 +249,51 @@ TorrentHashes torrent_hashes(rust::Slice<const uint8_t> source, bool magnet) {
         for (auto byte : hashes.v2) result.v2.push_back(byte);
     }
     return result;
+}
+TorrentHashes torrent_hashes(rust::Slice<const uint8_t> source, bool magnet) {
+    auto const hashes = magnet
+        ? lt::parse_magnet_uri(lt::string_view(reinterpret_cast<char const*>(source.data()), source.size())).info_hashes
+        : lt::load_torrent_buffer(bytes(source)).info_hashes;
+    return export_hashes(hashes);
+}
+
+rust::Vec<TorrentHashes> Engine::library_hashes() const {
+    rust::Vec<TorrentHashes> result;
+    for (auto const& [id, handle] : torrents_) {
+        if (id != 0) result.push_back(export_hashes(handle.info_hashes()));
+    }
+    return result;
+}
+
+// Resume data can come from an imported profile. libtorrent writes to its renamed
+// paths as given, so accept only paths that stay below the download folder.
+static bool contained_path(std::string const& path) {
+    if (path.empty() || path.find('\0') != std::string::npos || path.front() == '/' || path.front() == '\\'
+        || (path.size() > 1 && path[1] == ':')) return false;
+    std::size_t begin = 0;
+    while (begin <= path.size()) {
+        auto end = path.find_first_of("/\\", begin);
+        if (end == std::string::npos) end = path.size();
+        auto const part = path.substr(begin, end - begin);
+        // Windows drops trailing dots and spaces, so ".. " also names the parent.
+        if (part.size() > 1 && part.find_first_not_of(". ") == std::string::npos) return false;
+        begin = end + 1;
+    }
+    return true;
+}
+
+static void confine_resume_paths(lt::add_torrent_params& saved, bool reject) {
+    // Fero never moves part files. A saved value could point outside the save path.
+    saved.part_file_dir.clear();
+    for (auto entry = saved.renamed_files.begin(); entry != saved.renamed_files.end();) {
+        if (contained_path(entry->second)) {
+            ++entry;
+            continue;
+        }
+        if (reject) throw std::runtime_error("Resume data places a file outside the download folder");
+        // A saved transfer falls back to the torrent's own name for this file.
+        entry = saved.renamed_files.erase(entry);
+    }
 }
 
 bool Engine::add(int64_t id, rust::Slice<const uint8_t> source, rust::Str destination,
@@ -230,6 +307,9 @@ bool Engine::add(int64_t id, rust::Slice<const uint8_t> source, rust::Str destin
         lt::error_code error;
         auto saved = lt::read_resume_data(bytes(resume), error);
         auto const& expected = params.info_hashes;
+        // Check before either branch below. An import stores these bytes unchanged,
+        // and the next launch loads every field from them.
+        if (!error) confine_resume_paths(saved, options.require_resume);
         if (!error
             && (!expected.has_v1() || saved.info_hashes.v1 == expected.v1)
             && (!expected.has_v2() || saved.info_hashes.v2 == expected.v2)) {
@@ -304,6 +384,61 @@ rust::Vec<TorrentFile> Engine::files(int64_t id) const {
     return info ? list_files(*info, handle.get_file_priorities()) : rust::Vec<TorrentFile>{};
 }
 
+static int piece_boundary(int index, int total, int cells) {
+    return static_cast<int>(int64_t{index} * total / cells);
+}
+
+static uint32_t piece_cells(lt::torrent_status const& status, int total, int cells,
+    rust::Vec<uint8_t>& result) {
+    result.reserve(cells);
+    if (status.is_seeding || status.num_pieces == 0) {
+        for (int cell = 0; cell < cells; ++cell) result.push_back(status.is_seeding ? 2 : 0);
+        return status.is_seeding ? total : 0;
+    }
+    uint32_t verified = 0;
+    for (int cell = 0; cell < cells; ++cell) {
+        auto const begin = piece_boundary(cell, total, cells);
+        auto const end = piece_boundary(cell + 1, total, cells);
+        int have = 0;
+        for (int piece = begin; piece < end; ++piece) {
+            have += piece < status.pieces.size() && status.pieces[lt::piece_index_t{piece}];
+        }
+        verified += have;
+        result.push_back(have == end - begin ? 2 : have > 0 ? 1 : 0);
+    }
+    return verified;
+}
+
+rust::Vec<PieceStrip> Engine::row_pieces(rust::Slice<const int64_t> ids) const {
+    std::vector<lt::torrent_status> statuses;
+    std::vector<int64_t> keys;
+    statuses.reserve(ids.size());
+    keys.reserve(ids.size());
+    for (auto const id : ids) {
+        auto const entry = torrents_.find(id);
+        if (entry == torrents_.end() || id == 0) continue;
+        statuses.emplace_back();
+        statuses.back().handle = entry->second;
+        keys.push_back(id);
+    }
+    // refresh_torrent_status queries these handles in one trip to the session thread.
+    // get_torrent_status would build the bitfields for the whole library before filtering.
+    if (!statuses.empty()) session_.refresh_torrent_status(&statuses,
+        lt::torrent_handle::query_pieces | lt::torrent_handle::query_torrent_file);
+
+    rust::Vec<PieceStrip> result;
+    for (std::size_t i = 0; i < statuses.size(); ++i) {
+        auto const& status = statuses[i];
+        auto const info = status.torrent_file.lock();
+        if (!info || info->num_pieces() == 0) continue;
+        auto const total = info->num_pieces();
+        PieceStrip strip{keys[i], {}};
+        piece_cells(status, total, std::min(total, 32), strip.cells);
+        result.push_back(std::move(strip));
+    }
+    return result;
+}
+
 PieceMap Engine::pieces(int64_t id) const {
     auto const& handle = torrents_.at(id);
     auto const status = handle.status(lt::torrent_handle::query_pieces
@@ -314,23 +449,24 @@ PieceMap Engine::pieces(int64_t id) const {
     auto const total = info->num_pieces();
     // Keep the panel and bridge payload bounded even for very large torrents.
     auto const cells = std::min(total, 640);
-    PieceMap result{static_cast<uint32_t>(total), 0,
-                    static_cast<uint32_t>(info->piece_length()), {}};
-    result.cells.reserve(cells);
-    auto const boundary = [total, cells](int cell) {
-        return static_cast<int>(int64_t{cell} * total / cells);
-    };
-    for (int cell = 0; cell < cells; ++cell) {
-        auto const begin = boundary(cell);
-        auto const end = boundary(cell + 1);
-        int have = 0;
-        for (int piece = begin; piece < end; ++piece) {
-            have += status.is_seeding
-                || (piece < status.pieces.size() && status.pieces[lt::piece_index_t{piece}]);
+    int64_t available_copies = -1;
+    if (!status.is_seeding) {
+        available_copies = 0;
+        if (status.num_peers > 0) {
+            std::vector<int> availability;
+            handle.piece_availability(availability);
+            if (!availability.empty()) {
+                auto const minimum = *std::min_element(availability.begin(), availability.end());
+                auto const more = std::count_if(availability.begin(), availability.end(),
+                    [minimum](int count) { return count > minimum; });
+                available_copies = int64_t{minimum} * 1000
+                    + int64_t{more} * 1000 / static_cast<int64_t>(availability.size());
+            }
         }
-        result.have += have;
-        result.cells.push_back(have == end - begin ? 2 : have > 0 ? 1 : 0);
     }
+    PieceMap result{static_cast<uint32_t>(total), 0,
+                    static_cast<uint32_t>(info->piece_length()), available_copies, {}};
+    result.have = piece_cells(status, total, cells, result.cells);
     for (auto const& piece : handle.get_download_queue()) {
         auto const index = static_cast<int>(piece.piece_index);
         if (index < 0 || index >= total || (piece.finished == 0 && piece.writing == 0)) continue;
@@ -346,6 +482,7 @@ rust::Vec<Peer> Engine::peers(int64_t id) const {
     torrents_.at(id).get_peer_info(peers);
     rust::Vec<Peer> result;
     result.reserve(peers.size());
+    auto const has_metadata = bool(torrents_.at(id).torrent_file());
     for (auto const& peer : peers) {
         if (peer.flags & (lt::peer_info::connecting | lt::peer_info::handshake)) continue;
         std::ostringstream endpoint;
@@ -356,21 +493,48 @@ rust::Vec<Peer> Engine::peers(int64_t id) const {
         if (peer.connection_type != lt::peer_info::standard_bittorrent) transport = "Web seed";
         else if (i2p) transport = "I2P";
         else if (peer.flags & lt::peer_info::utp_socket) transport = "uTP";
+        auto const seed = bool(peer.flags & lt::peer_info::seed);
+        auto const encryption = peer.flags & lt::peer_info::ssl_socket ? "TLS"
+            : peer.flags & lt::peer_info::rc4_encrypted ? "Encrypted"
+            : peer.flags & lt::peer_info::plaintext_encrypted ? "Handshake only" : "Plain";
         result.push_back({endpoint.str(), rust::String::lossy(peer.client), transport,
-                          bool(peer.flags & lt::peer_info::seed), peer.payload_down_speed,
+                          seed, seed ? 1000000 : has_metadata ? peer.progress_ppm : -1, encryption,
+                          peer.payload_down_speed,
                           peer.payload_up_speed, peer.total_download});
     }
     return result;
 }
 
+rust::String Engine::dht_status(int64_t id) const {
+    auto const& handle = torrents_.at(id);
+    auto const info = handle.torrent_file();
+    if (info && info->priv()) return "Off for private torrent";
+    if (handle.flags() & lt::torrent_flags::disable_dht) return "Disabled for torrent";
+    if (!session_.is_dht_running()) return "Off for current route";
+    if (handle.flags() & lt::torrent_flags::paused) return "Paused";
+    return "Running";
+}
+
 rust::Vec<Tracker> Engine::trackers(int64_t id) const {
     rust::Vec<Tracker> result;
-    for (auto const& tracker : torrents_.at(id).trackers()) {
+    auto const& handle = torrents_.at(id);
+    auto const paused = bool(handle.flags() & lt::torrent_flags::paused) || session_.is_paused();
+    auto const now = lt::clock_type::now();
+    for (auto const& tracker : handle.trackers()) {
         bool updating = false;
         bool working = false;
         std::string error;
+        int64_t next = -1;
         for (auto const& endpoint : tracker.endpoints) {
+            if (!endpoint.enabled) continue;
             for (auto const& announce : endpoint.info_hashes) {
+                if (!paused && !announce.updating
+                    && (announce.start_sent || announce.fails > 0)
+                    && announce.next_announce != (lt::time_point32::min)()) {
+                    auto const seconds = std::max<int64_t>(0, std::chrono::ceil<std::chrono::seconds>(
+                        announce.next_announce - now).count());
+                    next = next < 0 ? seconds : std::min(next, seconds);
+                }
                 updating |= announce.updating;
                 working |= announce.start_sent && !announce.last_error;
                 if (error.empty() && announce.last_error) {
@@ -382,7 +546,7 @@ rust::Vec<Tracker> Engine::trackers(int64_t id) const {
         auto const failed = !updating && !working && !error.empty();
         auto const status = updating ? "Announcing" : working ? "Working"
             : failed ? "Error" : tracker.verified ? "Responded" : "Awaiting announce";
-        result.push_back({rust::String::lossy(tracker.url), tracker.tier, status,
+        result.push_back({rust::String::lossy(tracker.url), tracker.tier, next, status,
                           failed ? rust::String::lossy(error) : rust::String{}});
     }
     return result;
@@ -451,7 +615,7 @@ void Engine::set_file_priority(int64_t id, uint32_t index, uint8_t priority) {
     std::vector<lt::alert*> alerts;
     while (std::chrono::steady_clock::now() < deadline) {
         session_.wait_for_alert(lt::milliseconds(100));
-        session_.pop_alerts(&alerts);
+        pop_alerts(alerts);
         for (auto const* alert : alerts) {
             if (auto const* changed = lt::alert_cast<lt::file_prio_alert>(alert);
                 changed && changed->handle == handle) return;
@@ -496,8 +660,28 @@ void Engine::suspend_for_network_restart() {
     session_.pause();
 }
 
+static bool disk_full(lt::error_code const& error) {
+    return error == boost::system::errc::no_space_on_device;
+}
+
+void Engine::pop_alerts(std::vector<lt::alert*>& alerts) {
+    session_.pop_alerts(&alerts);
+    for (auto const* alert : alerts) {
+        auto const* file = lt::alert_cast<lt::file_error_alert>(alert);
+        if (file && disk_full(file->error) && file->handle.is_valid()) {
+            full_disks_.insert(file->handle);
+        }
+    }
+}
+
 void Engine::clear_error(int64_t id) {
-    torrents_.at(id).clear_error();
+    auto const& handle = torrents_.at(id);
+    std::vector<lt::alert*> alerts;
+    pop_alerts(alerts);
+    if (full_disks_.erase(handle) || disk_full(handle.status().errc)) {
+        handle.unset_flags(lt::torrent_flags::upload_mode);
+    }
+    handle.clear_error();
 }
 
 void Engine::remove(int64_t id, bool delete_files) {
@@ -507,13 +691,14 @@ void Engine::remove(int64_t id, bool delete_files) {
     auto const hashes = delete_files ? handle.info_hashes() : lt::info_hash_t{};
     session_.remove_torrent(handle, delete_files ? lt::session::delete_files : lt::remove_flags_t{});
     torrents_.erase(entry);
+    full_disks_.erase(handle);
     if (!delete_files) return;
 
     auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     std::vector<lt::alert*> alerts;
     while (std::chrono::steady_clock::now() < deadline) {
         session_.wait_for_alert(lt::milliseconds(100));
-        session_.pop_alerts(&alerts);
+        pop_alerts(alerts);
         for (auto alert : alerts) {
             auto removed = lt::alert_cast<lt::torrent_deleted_alert>(alert);
             if (removed && (removed->handle == handle || removed->info_hashes == hashes)) return;
@@ -536,7 +721,7 @@ void Engine::set_paused(int64_t id, bool paused, bool graceful) {
 
 rust::Vec<Transfer> Engine::snapshot() {
     std::vector<lt::alert*> alerts;
-    session_.pop_alerts(&alerts);
+    pop_alerts(alerts);
     rust::Vec<Transfer> transfers;
     std::map<lt::torrent_handle, int64_t> ids;
     for (auto const& [id, handle] : torrents_) {
@@ -551,7 +736,8 @@ rust::Vec<Transfer> Engine::snapshot() {
         auto const id = entry->second;
         auto paused = bool(status.flags & lt::torrent_flags::paused);
         std::string state;
-        if (status.errc) state = "Error";
+        auto const no_space = full_disks_.count(status.handle) || disk_full(status.errc);
+        if (status.errc || no_space) state = "Error";
         else if (status.state == lt::torrent_status::checking_files
                  || status.state == lt::torrent_status::checking_resume_data) state = "Checking files";
         else if (paused) state = "Paused";
@@ -563,10 +749,13 @@ rust::Vec<Transfer> Engine::snapshot() {
                              status.download_payload_rate, status.upload_payload_rate,
                              status.total, status.total_wanted,
                              status.total_wanted - status.total_wanted_done, status.num_peers,
+                             std::max(status.num_peers, status.list_peers), status.num_seeds,
                              rust::String::lossy(status.save_path), state,
-                             rust::String::lossy(status.errc ? status.errc.message() : ""), paused,
+                             rust::String::lossy(no_space
+                                 ? "Destination volume is full. Free some space, then resume."
+                                 : status.errc ? status.errc.message() : ""), paused,
                              status.is_finished, status.has_metadata, status.all_time_download,
-                             status.all_time_upload});
+                             status.all_time_upload, {}});
     }
     return transfers;
 }
@@ -584,7 +773,7 @@ rust::Vec<uint8_t> Engine::checkpoint(int64_t id) {
     // save_resume_data(flush_disk_cache) schedules a flush, but can snapshot
     // the piece state before the flush completes.
     std::vector<lt::alert*> alerts;
-    session_.pop_alerts(&alerts);
+    pop_alerts(alerts);
     // A magnet still fetching metadata has no storage and never posts a flush alert.
     bool flushing = bool(handle.torrent_file());
     if (flushing) handle.flush_cache();
@@ -592,7 +781,7 @@ rust::Vec<uint8_t> Engine::checkpoint(int64_t id) {
     auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
     while (std::chrono::steady_clock::now() < deadline) {
         session_.wait_for_alert(lt::milliseconds(100));
-        session_.pop_alerts(&alerts);
+        pop_alerts(alerts);
         for (auto alert : alerts) {
             auto flushed = lt::alert_cast<lt::cache_flushed_alert>(alert);
             if (flushing && flushed && flushed->handle == handle) {
@@ -613,7 +802,7 @@ rust::Vec<ResumeData> Engine::checkpoints(bool flush) {
     if (!flush) flags |= lt::torrent_handle::only_if_modified;
 
     std::vector<lt::alert*> alerts;
-    session_.pop_alerts(&alerts);
+    pop_alerts(alerts);
     std::map<lt::torrent_handle, int64_t> pending;
     std::set<lt::torrent_handle> flushing;
     for (auto const& [id, handle] : torrents_) {
@@ -632,7 +821,7 @@ rust::Vec<ResumeData> Engine::checkpoints(bool flush) {
     std::string error;
     while (!pending.empty() && std::chrono::steady_clock::now() < deadline) {
         session_.wait_for_alert(lt::milliseconds(100));
-        session_.pop_alerts(&alerts);
+        pop_alerts(alerts);
         for (auto const* alert : alerts) {
             if (auto const* flushed = lt::alert_cast<lt::cache_flushed_alert>(alert)) {
                 if (flushing.erase(flushed->handle)) flushed->handle.save_resume_data(flags);

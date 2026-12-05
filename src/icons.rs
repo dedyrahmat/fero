@@ -4,8 +4,7 @@ use std::borrow::Cow;
 pub struct Icons;
 
 pub const BRAND: &str = "brand/fero.svg";
-pub const BRAND_SVG: &str =
-    include_str!("../design/brand/svg/magnet/colors/fero-magnet-harbor-current.svg");
+pub const BRAND_SVG: &str = include_str!("../design/brand/fero-mark.svg");
 
 macro_rules! solar_icons {
     ($($name:literal),+ $(,)?) => {
@@ -36,22 +35,35 @@ solar_icons!(
     "arrow-down",
     "arrow-left",
     "arrow-up",
+    "calendar",
     "check",
     "clock-circle",
     "close",
     "danger-circle",
+    "document",
+    "download-minimalistic",
     "folder-open",
+    "global",
+    "import",
     "list",
     "list-minus",
     "magnet",
     "magnifier",
+    "monitor",
+    "palette",
     "panel-left-close",
     "panel-left-open",
     "pause",
     "play",
+    "refresh",
+    "rss",
+    "server",
     "settings",
+    "shield-check",
     "stop",
     "trash-bin-2",
+    "tuning-2",
+    "wi-fi-router",
 );
 
 pub fn icon(name: &'static str, color: Rgba, size: f32) -> Svg {

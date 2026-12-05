@@ -5,7 +5,7 @@
  find_public_dependency(Boost REQUIRED)
  target_link_libraries(torrent-rasterbar PUBLIC Boost::headers)
 +
-+find_public_dependency(c-ares 1.34.8 CONFIG REQUIRED)
++find_public_dependency(c-ares 1.34.9 CONFIG REQUIRED)
 +if (TARGET c-ares::cares_static)
 +	target_link_libraries(torrent-rasterbar PUBLIC c-ares::cares_static)
 +else()

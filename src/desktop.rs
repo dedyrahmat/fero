@@ -10,12 +10,12 @@ mod management;
 mod motion;
 mod settings;
 
-use fero::{Management, PieceMap, Source, TorrentFile, Transfer};
+use fero::{Management, PieceMap, Source, TorrentFile, Transfer, TransferOptions};
 use gpui::{
     Bounds, Context, Div, ElementId, Entity, ExternalPaths, FocusHandle, Font, FontFeatures,
     FontWeight, ListAlignment, ListOffset, ListState, MouseButton, PathBuilder, Pixels, Point,
     PromptButton, PromptLevel, Rgba, ScrollHandle, Stateful, Window, WindowAppearance, canvas,
-    deferred, div, fill, font, img, point, prelude::*, px, relative, rgb, rgba, size,
+    deferred, div, fill, font, img, point, prelude::*, px, relative, rgb, size,
 };
 use management::Editor;
 use motion::{ProgressTrack, reveal};
@@ -23,7 +23,7 @@ use settings::SettingsSection;
 use std::{
     borrow::Cow,
     cmp::Reverse,
-    collections::{BTreeSet, HashMap, HashSet, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
     rc::Rc,
     sync::{
@@ -48,6 +48,7 @@ struct Palette {
     select: Rgba,
     accent: Rgba,
     on_accent: Rgba,
+    accent_ink: Rgba,
     download: Rgba,
     danger: Rgba,
     seed: Rgba,
@@ -61,6 +62,14 @@ struct Palette {
 }
 
 impl Palette {
+    /// Fill for an unticked box or radio. With no border, this alone has to show the control.
+    fn unticked(self) -> Rgba {
+        Rgba {
+            a: 0.65,
+            ..self.quiet
+        }
+    }
+
     fn new(appearance: WindowAppearance, theme: Theme, accent: Accent) -> Self {
         let dark = match theme {
             Theme::System => matches!(
@@ -71,62 +80,57 @@ impl Palette {
             Theme::Dark => true,
         };
         let color = |light, night| rgb(if dark { night } else { light });
-        let harbor = accent == Accent::Harbor;
-        let surface = |warm_light, warm_dark, harbor_light, harbor_dark| {
-            if harbor {
-                color(harbor_light, harbor_dark)
-            } else {
-                color(warm_light, warm_dark)
-            }
-        };
-        let (accent, on_accent, select) = match accent {
-            Accent::Harbor => (
-                color(0x173d70, 0x7cede1),
-                color(0xf1f8ff, 0x0b2a36),
-                color(0xe1edf9, 0x20384c),
+        // `accent` fills controls. `accent_ink` is the shade that stays readable as text on the surfaces.
+        let (accent, accent_ink, select) = match accent {
+            Accent::Signal => (
+                rgb(0xc6f24e),
+                color(0x4a6600, 0xc6f24e),
+                color(0xddebb5, 0x283318),
             ),
-            Accent::Ember => (
-                color(0xa33f27, 0xf99875),
-                color(0xfff9f2, 0x301811),
-                color(0xf6e9df, 0x352923),
+            Accent::Tide => (
+                rgb(0x5ed0e6),
+                color(0x0b6475, 0x5ed0e6),
+                color(0xcaeaf1, 0x16323a),
             ),
-            Accent::Sage => (
-                color(0x39654d, 0xa4c8a9),
-                color(0xf9fff7, 0x172a1e),
-                color(0xe8efe5, 0x2c3930),
+            Accent::Flare => (
+                rgb(0xff9156),
+                color(0x9a3e0b, 0xff9156),
+                color(0xfbdccb, 0x38261b),
             ),
-            Accent::Indigo => (
-                color(0x514e89, 0xbab5ec),
-                color(0xfaf9ff, 0x252143),
-                color(0xedeaf5, 0x373147),
+            Accent::Iris => (
+                rgb(0xb9a6ff),
+                color(0x5238b8, 0xb9a6ff),
+                color(0xe3dcfb, 0x2a2542),
             ),
         };
         Self {
-            paper: surface(0xfdfbf7, 0x201d1a, 0xf6faff, 0x101b2a),
-            rail: surface(0xf3eee6, 0x25211e, 0xeaf2fb, 0x152337),
-            chrome: surface(0xf9f4ec, 0x292421, 0xf0f6fd, 0x192a3f),
-            field: surface(0xf7f2ea, 0x292522, 0xeef5fd, 0x192b40),
-            ink: surface(0x29231f, 0xf5eee5, 0x122741, 0xf1f8ff),
-            quiet: surface(0x6e6257, 0xb8a99c, 0x495f77, 0xa7bdd3),
-            line: surface(0xe6ded3, 0x403731, 0xd6e3f0, 0x2b415a),
-            outline: surface(0xd4c8bb, 0x51453c, 0xb3c8dd, 0x405873),
-            focus_ring: surface(0x7f7368, 0xb1a396, 0x246483, 0x7cede1),
-            hover: surface(0xf5eee5, 0x2d2723, 0xe3effa, 0x20344b),
+            paper: color(0xeef0ec, 0x0e1012),
+            rail: color(0xffffff, 0x15181b),
+            chrome: color(0xf7f8f5, 0x121518),
+            field: color(0xe0e4dc, 0x262c31),
+            ink: color(0x14171a, 0xecede8),
+            quiet: color(0x4d5459, 0xa0a7ad),
+            line: color(0xdde1da, 0x23292d),
+            outline: color(0xbcc3b9, 0x3a424a),
+            focus_ring: accent_ink,
+            hover: color(0xd2d8ce, 0x2f363c),
             select,
             accent,
-            on_accent,
-            download: surface(0xa33f27, 0xf99875, 0x075963, 0x7cede1),
-            danger: color(0x9c382f, 0xffa49a),
-            seed: color(0x356951, 0xa4c8a9),
-            amber: surface(0x805a29, 0xdfb587, 0x785414, 0xffe09f),
-            blue: color(0x4e6179, 0xb0bfd6),
+            on_accent: rgb(0x0e1012),
+            accent_ink,
+            // State colour, not accent: Flare and Iris would match the error and file-list colours.
+            download: color(0x4a6600, 0xc6f24e),
+            danger: color(0x9a370b, 0xff9156),
+            seed: color(0x1a5c9e, 0x73b8ff),
+            amber: color(0x705400, 0xe8c766),
+            blue: color(0x5238b8, 0xb9a6ff),
             tile_colors: [
-                (color(0xf6e5d9, 0x442d24), color(0xa33f27, 0xf99875)),
-                (color(0xe7efe4, 0x303b31), color(0x356951, 0xa4c8a9)),
-                (color(0xf0e8d7, 0x3e3226), color(0x805a29, 0xdfb587)),
-                (color(0xe8ecf0, 0x30323b), color(0x4e6179, 0xb0bfd6)),
+                (color(0xfbe5d8, 0x2e2119), color(0x9a370b, 0xff9156)),
+                (color(0xdcebfa, 0x17263a), color(0x1a5c9e, 0x73b8ff)),
+                (color(0xf4ebcb, 0x2c2716), color(0x705400, 0xe8c766)),
+                (color(0xe8e2fb, 0x242038), color(0x5238b8, 0xb9a6ff)),
             ],
-            track: surface(0xe9e1d6, 0x413630, 0xd9e6f4, 0x2a3f58),
+            track: color(0xd5dad2, 0x262b30),
             interactive: true,
             motion: true,
             keyboard_focus: false,
@@ -134,7 +138,7 @@ impl Palette {
     }
 }
 
-const FILTERS: [&str; 9] = [
+const FILTERS: [&str; 10] = [
     "All transfers",
     "Downloading",
     "Seeding",
@@ -144,7 +148,12 @@ const FILTERS: [&str; 9] = [
     "Error",
     "Queued",
     "Ratio reached",
+    "Completed",
 ];
+const BODY_FONT: &str = "Fero Onest";
+const HEADING_FONT: &str = "Fero Bricolage";
+/// Rates, sizes, counts and paths.
+const MONO_FONT: &str = "Fero Mono";
 const FILTER_ICONS: [&str; FILTERS.len()] = [
     "list",
     "arrow-down",
@@ -155,54 +164,96 @@ const FILTER_ICONS: [&str; FILTERS.len()] = [
     "danger-circle",
     "clock-circle",
     "stop",
+    "check",
 ];
+const FILTER_LABELS: [&str; FILTERS.len()] = [
+    "All",
+    "Downloading",
+    "Seeding",
+    "Paused",
+    "Waiting",
+    "Metadata",
+    "Errors",
+    "Queued",
+    "Goal reached",
+    "Completed",
+];
+const COMPLETED_FILTER: usize = FILTERS.len() - 1;
+const FILTER_ORDER: [usize; FILTERS.len()] = [0, 1, 2, 4, 3, 6, COMPLETED_FILTER, 5, 7, 8];
 const FILE_PAGE_SIZE: usize = 80;
 const VIRTUAL_ROW_THRESHOLD: usize = 40;
-const RATE_SAMPLES: usize = 16;
-const ROW_ACTIONS_WIDTH: f32 = 148.;
+const RATE_INTERVAL: Duration = Duration::from_secs(4);
+const RATE_WINDOW: Duration = Duration::from_secs(60);
+const RATE_SAMPLES: usize = (RATE_WINDOW.as_secs() / RATE_INTERVAL.as_secs()) as usize + 1;
 const CARD_RADIUS: f32 = 24.;
 
-#[derive(Clone, Copy)]
-struct TransferColumns {
-    tile: f32,
-    name: f32,
-    gap: f32,
-    inset: f32,
-    progress: f32,
-    rate: f32,
-    stacked: bool,
-    inline_actions: bool,
+const ROW_STATE_WIDTH: f32 = 126.;
+const ROW_PROGRESS_WIDTH: f32 = 136.;
+const ROW_RATE_WIDTH: f32 = 96.;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LabelKind {
+    Category,
+    Tag,
 }
 
-impl TransferColumns {
-    fn new(list_width: gpui::Pixels, wide: bool) -> Self {
-        let width = f32::from(list_width);
-        let inline_actions = width >= 600.;
-        let stacked = width < 480.;
-        let (tile, gap, inset, rate, minimum, ratio) = if stacked {
-            (30., 8., 5., 74., 0., 0.)
-        } else if wide {
-            (40., 12., 10., 93., 86., 0.43)
-        } else {
-            (35., 8., 10., 82., 68., 0.35)
+impl LabelKind {
+    fn names(self, options: &TransferOptions) -> impl Iterator<Item = &str> {
+        let value = match self {
+            Self::Category => &options.category,
+            Self::Tag => &options.tags,
         };
-        let actions = if inline_actions {
-            ROW_ACTIONS_WIDTH + gap
-        } else {
-            0.
-        };
-        let remaining =
-            width - tile - rate - actions - gap * if stacked { 2. } else { 3. } - inset * 2. - 2.;
-        let progress = (remaining * ratio / (1. + ratio)).max(minimum);
-        Self {
-            tile,
-            name: (remaining - progress).max(0.),
-            gap,
-            inset,
-            progress,
-            rate,
-            stacked,
-            inline_actions,
+        value
+            .split(move |character| self == Self::Tag && character == ',')
+            .map(str::trim)
+    }
+
+    fn matches(self, options: Option<&TransferOptions>, key: &str) -> bool {
+        options.is_some_and(|options| self.names(options).any(|name| name.to_lowercase() == key))
+    }
+
+    fn counts<'a>(
+        self,
+        options: impl Iterator<Item = &'a TransferOptions>,
+    ) -> impl Iterator<Item = (String, &'a str, usize)> {
+        let mut counts = BTreeMap::new();
+        for (index, options) in options.enumerate() {
+            for name in self.names(options).filter(|name| !name.is_empty()) {
+                let (_, count, last_transfer) =
+                    counts.entry(name.to_lowercase()).or_insert((name, 0, None));
+                if *last_transfer != Some(index) {
+                    *count += 1;
+                    *last_transfer = Some(index);
+                }
+            }
+        }
+        counts
+            .into_iter()
+            .map(|(key, (label, count, _))| (key, label, count))
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum LibraryFilter {
+    Status(usize),
+    Label(LabelKind, String),
+}
+
+impl LibraryFilter {
+    const ALL: Self = Self::Status(0);
+
+    fn matches_status(index: usize, row: &Transfer) -> bool {
+        match index {
+            0 => true,
+            COMPLETED_FILTER => row.finished,
+            _ => row.state == FILTERS[index],
+        }
+    }
+
+    fn matches(&self, row: &Transfer, options: Option<&TransferOptions>) -> bool {
+        match self {
+            Self::Status(index) => Self::matches_status(*index, row),
+            Self::Label(kind, key) => kind.matches(options, key),
         }
     }
 }
@@ -257,6 +308,30 @@ enum Picker {
     MigrationDestination,
 }
 
+#[derive(Default)]
+struct SpaceCheck {
+    revision: u64,
+    destination: Option<PathBuf>,
+    result: Option<Result<u64, String>>,
+}
+
+impl SpaceCheck {
+    fn request(&mut self, path: Option<PathBuf>, revision: &mut u64) -> Option<Command> {
+        if self.destination == path {
+            return None;
+        }
+        *revision += 1;
+        self.revision = *revision;
+        self.destination = path.clone();
+        self.result = None;
+        path.map(|path| Command::CheckDestinationSpace(self.revision, path))
+    }
+
+    fn matches(&self, revision: u64, path: Option<PathBuf>) -> bool {
+        self.revision == revision && self.destination == path
+    }
+}
+
 struct Draft {
     revision: u64,
     mode: AddMode,
@@ -265,8 +340,11 @@ struct Draft {
     start_immediately: bool,
     requested_magnet: Option<String>,
     previewing: bool,
+    preview_started: Instant,
+    space: SpaceCheck,
     submitting: bool,
     files: Vec<TorrentFile>,
+    collapsed_folders: HashSet<PathBuf>,
     skipped: BTreeSet<u32>,
     reviewed: Option<u32>,
     file_limit: usize,
@@ -281,45 +359,60 @@ pub struct Desktop {
     editor: Option<Editor>,
     selecting: bool,
     bulk_selection: HashSet<i64>,
-    download_history: HashMap<i64, VecDeque<i32>>,
+    download_history: HashMap<i64, VecDeque<(Instant, i32)>>,
     traffic_history: [VecDeque<i64>; 2],
     traffic_open: bool,
     last_rate_sample: Option<Instant>,
     selected: Option<i64>,
-    filter: usize,
+    filter: LibraryFilter,
     sort: SortBy,
     sort_open: bool,
+    file_priority_open: Option<(i64, u32)>,
     search: Entity<TextField>,
     query: String,
     magnet: Entity<TextField>,
     destination: Entity<TextField>,
     file_search: Entity<TextField>,
     file_scroll: ScrollHandle,
+    add_scroll: ScrollHandle,
+    add_destination_focus: FocusHandle,
+    add_source_focus: FocusHandle,
+    add_review_focus: FocusHandle,
     focus: FocusHandle,
     keyboard_focus: bool,
     rows_focus: FocusHandle,
     previous_focus: Option<FocusHandle>,
     list_scroll: ScrollHandle,
     virtual_list: ListState,
+    inspected_rows: Vec<i64>,
     narrow_scroll: ScrollHandle,
     draft: Option<Draft>,
     open_queue: VecDeque<Source>,
     preferences: Preferences,
     settings: bool,
     settings_section: Option<SettingsSection>,
+    settings_recent: SettingsSection,
+    settings_forms: [Option<Editor>; 5],
     settings_scroll: ScrollHandle,
     about_notices_open: bool,
     default_folder_field: Entity<TextField>,
+    default_folder_space: SpaceCheck,
     folder_error: Option<String>,
     folder_saving: bool,
     starts_at_login: Option<bool>,
     web_settings: Option<crate::web::WebSettings>,
     web_running: bool,
+    network_interfaces: Option<Result<Vec<fero::NetworkInterface>, String>>,
+    network_choices_open: Option<settings::NetworkChoice>,
     web_password: Option<String>,
     migration: Option<fero::MigrationPreview>,
     migration_destinations: HashMap<usize, Entity<TextField>>,
     migration_selected: HashSet<usize>,
     migration_invalid: HashSet<usize>,
+    migration_status: HashMap<usize, fero::ImportDestination>,
+    migration_revision: u64,
+    migration_problems_only: bool,
+    migration_list: ListState,
     migration_importing: bool,
     migration_picker: Option<(usize, Entity<TextField>)>,
     inspector_tab: InspectorTab,
@@ -350,31 +443,33 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) -> Self {
         let text = cx.text_system();
-        // GPUI matches named faces, so use fixed weights from the mockup's variable fonts.
-        let body = text
-            .add_fonts(vec![
-                Cow::Borrowed(include_bytes!("../design/fonts/DM-Sans-Regular.ttf")),
-                Cow::Borrowed(include_bytes!("../design/fonts/DM-Sans-Bold.ttf")),
-            ])
+        // GPUI matches named faces, so these are fixed weights cut from the variable fonts.
+        macro_rules! faces {
+            ($($file:literal),+) => {
+                vec![$(Cow::Borrowed(
+                    include_bytes!(concat!("../design/fonts/", $file, ".ttf")).as_slice(),
+                )),+]
+            };
+        }
+        let loaded = text
+            .add_fonts(faces!(
+                "Fero-Onest-Regular",
+                "Fero-Onest-SemiBold",
+                "Fero-Onest-Bold",
+                "Fero-Bricolage-Bold",
+                "Fero-Mono-Regular",
+                "Fero-Mono-Bold"
+            ))
             .is_ok();
-        let heading = text
-            .add_fonts(vec![Cow::Borrowed(include_bytes!(
-                "../design/fonts/Instrument-Sans-Semibold.ttf"
-            ))])
-            .is_ok();
-        let mut body_font = font(if body {
-            "Fero DM Sans"
-        } else {
-            ".SystemUIFont"
-        });
+        let mut body_font = font(if loaded { BODY_FONT } else { ".SystemUIFont" });
         body_font.features = FontFeatures(Arc::new(vec![("tnum".into(), 1)]));
-        let heading_font = if heading {
-            font("Fero Instrument Sans")
+        let heading_font = if loaded {
+            font(HEADING_FONT)
         } else {
             body_font.clone()
         };
 
-        let search = cx.new(|cx| TextField::new("Search name, category, or tag", false, cx));
+        let search = cx.new(|cx| TextField::new("Search transfers", false, cx));
         let magnet = cx.new(|cx| TextField::new("Paste a magnet link", true, cx));
         let destination = cx.new(|cx| TextField::new("Enter a download folder", false, cx));
         let default_folder_field =
@@ -390,9 +485,22 @@ impl Desktop {
             }
         })
         .detach();
-        cx.observe(&destination, |_, _, cx| cx.notify()).detach();
-        cx.observe(&default_folder_field, |_, _, cx| cx.notify())
-            .detach();
+        cx.observe(&destination, |view, _, cx| {
+            view.check_destination_space(cx);
+            cx.notify();
+        })
+        .detach();
+        cx.observe(&default_folder_field, |view, field, cx| {
+            if view.settings
+                && let Some(command) = view
+                    .default_folder_space
+                    .request(absolute_folder(&field.read(cx).text), &mut view.revision)
+            {
+                view.send(command, cx);
+            }
+            cx.notify();
+        })
+        .detach();
         cx.observe(&file_search, |view, _, cx| {
             if let Some(draft) = &mut view.draft {
                 draft.file_limit = FILE_PAGE_SIZE;
@@ -459,6 +567,10 @@ impl Desktop {
             destination,
             file_search,
             file_scroll: ScrollHandle::new(),
+            add_scroll: ScrollHandle::new(),
+            add_destination_focus: cx.focus_handle(),
+            add_source_focus: cx.focus_handle(),
+            add_review_focus: cx.focus_handle(),
             focus,
             keyboard_focus: false,
             rows_focus: cx.focus_handle().tab_stop(true),
@@ -473,30 +585,41 @@ impl Desktop {
             traffic_open: false,
             last_rate_sample: None,
             selected: None,
-            filter: 0,
+            filter: LibraryFilter::ALL,
             sort: SortBy::Recent,
             sort_open: false,
+            file_priority_open: None,
             draft: None,
             previous_focus: None,
             list_scroll: ScrollHandle::new(),
             virtual_list: ListState::new(0, ListAlignment::Top, px(250.)),
+            inspected_rows: Vec::new(),
             narrow_scroll: ScrollHandle::new(),
             preferences: Preferences::default(),
             settings: false,
             settings_section: None,
+            settings_recent: SettingsSection::Downloads,
+            settings_forms: Default::default(),
             settings_scroll: ScrollHandle::new(),
             about_notices_open: false,
             default_folder_field,
+            default_folder_space: SpaceCheck::default(),
             folder_error: None,
             folder_saving: false,
             starts_at_login: None,
             web_settings: None,
             web_running: false,
+            network_interfaces: None,
+            network_choices_open: None,
             web_password: None,
             migration: None,
             migration_destinations: HashMap::new(),
             migration_selected: HashSet::new(),
             migration_invalid: HashSet::new(),
+            migration_status: HashMap::new(),
+            migration_revision: 0,
+            migration_problems_only: false,
+            migration_list: ListState::new(0, ListAlignment::Top, px(0.)),
             migration_importing: false,
             migration_picker: None,
             inspector_tab: InspectorTab::Overview,
@@ -522,11 +645,13 @@ impl Desktop {
 
     fn reset_preview(&mut self) {
         if let Some(draft) = self.draft.as_mut() {
+            self.add_scroll.set_offset(Point::default());
             self.revision += 1;
             draft.revision = self.revision;
             draft.requested_magnet = None;
             draft.previewing = false;
             draft.files.clear();
+            draft.collapsed_folders.clear();
             draft.skipped.clear();
             draft.reviewed = None;
             draft.error = None;
@@ -549,6 +674,7 @@ impl Desktop {
         }
         self.previous_focus = window.focused(cx);
         self.sort_open = false;
+        self.add_scroll.set_offset(Point::default());
         self.revision += 1;
         self.draft = Some(Draft {
             revision: self.revision,
@@ -558,8 +684,11 @@ impl Desktop {
             start_immediately: self.preferences.start_immediately,
             requested_magnet: None,
             previewing: false,
+            preview_started: Instant::now(),
+            space: SpaceCheck::default(),
             submitting: false,
             files: Vec::new(),
+            collapsed_folders: HashSet::new(),
             skipped: BTreeSet::new(),
             reviewed: None,
             file_limit: FILE_PAGE_SIZE,
@@ -572,6 +701,7 @@ impl Desktop {
         self.magnet.update(cx, |field, cx| field.set(text, cx));
         let path = self.preferences.download_folder();
         self.set_destination(path.as_deref(), cx);
+        self.check_destination_space(cx);
         self.clear_file_search(cx);
         if let Some(Source::File(path)) = source {
             self.set_file(path);
@@ -586,6 +716,25 @@ impl Desktop {
         self.draft = None;
         let _ = self.commands.send(Command::CancelPreview);
         window.focus(self.previous_focus.take().as_ref().unwrap_or(&self.focus));
+        cx.notify();
+    }
+
+    fn reveal_add_focus(&self, window: &Window, cx: &Context<Self>) {
+        if self.draft.is_none() {
+            return;
+        }
+        if self.add_destination_focus.contains_focused(window, cx) {
+            self.add_scroll
+                .set_offset(point(px(0.), -self.add_scroll.max_offset().height));
+        } else if self.add_source_focus.contains_focused(window, cx)
+            || self.add_review_focus.contains_focused(window, cx)
+        {
+            self.add_scroll.set_offset(Point::default());
+        }
+    }
+
+    pub(super) fn report_error(&mut self, message: String, cx: &mut Context<Self>) {
+        self.error = Some(message);
         cx.notify();
     }
 
@@ -637,34 +786,45 @@ impl Desktop {
                     if let Some(editor) = self.editor.as_mut().filter(|editor| editor.saving) {
                         editor.saving = false;
                         editor.error = Some(error);
+                    } else if let Some(form) = self
+                        .settings_forms
+                        .iter_mut()
+                        .flatten()
+                        .find(|form| form.saving)
+                    {
+                        form.saving = false;
+                        form.error = Some(error);
                     } else {
                         self.error = Some(error);
                     }
                 }
-                Ok(()) => {}
+                Ok(()) => {
+                    if let Some(form) = self
+                        .settings_forms
+                        .iter_mut()
+                        .flatten()
+                        .find(|form| form.saving)
+                    {
+                        form.did_save(cx);
+                    }
+                }
             },
             Event::StartAtLogin(enabled) => self.starts_at_login = Some(enabled),
+            Event::NetworkInterfaces(result) => self.network_interfaces = Some(result),
             Event::WebState(settings, running) => {
                 self.web_settings = settings;
                 self.web_running = running;
             }
             Event::WebPassword(password) => self.web_password = password,
-            Event::FeedPreview(result) => self.feed_preview(result),
+            Event::FeedPreview(editor, result) => self.feed_preview(editor, result),
             Event::MigrationPreview(result) => match result {
                 Ok(preview) => {
+                    self.migration_revision += 1;
+                    self.migration_status.clear();
                     self.migration_invalid.clear();
-                    self.migration_destinations = preview
-                        .items
-                        .iter()
-                        .enumerate()
-                        .map(|(index, item)| {
-                            let field = cx.new(|cx| TextField::new("Save folder", false, cx));
-                            field.update(cx, |field, cx| {
-                                field.set(item.destination.to_string_lossy().into_owned(), cx)
-                            });
-                            (index, field)
-                        })
-                        .collect();
+                    self.migration_destinations.clear();
+                    self.migration_problems_only = false;
+                    self.migration_list.reset(0);
                     self.migration_selected = preview
                         .items
                         .iter()
@@ -677,9 +837,24 @@ impl Desktop {
                 }
                 Err(error) => self.error = Some(error),
             },
+            Event::MigrationDestinationChecked(revision, index, path, status) => {
+                if self.migration_revision == revision
+                    && self.migration.is_some()
+                    && self
+                        .migration_destinations
+                        .get(&index)
+                        .is_some_and(|field| Path::new(field.read(cx).text.trim()) == path)
+                {
+                    self.migration_invalid.remove(&index);
+                    self.migration_status.insert(index, status);
+                }
+            }
             Event::MigrationInvalidDestinations(rows) => {
                 self.migration_importing = false;
                 self.migration_invalid = rows.into_iter().collect();
+                if self.migration_problems_only {
+                    self.migration_list.reset(0);
+                }
             }
             Event::MigrationImported(result) => {
                 self.migration_importing = false;
@@ -699,13 +874,31 @@ impl Desktop {
                 }
             }
             Event::Error(error) => self.error = Some(error),
+            Event::DestinationSpace(revision, result) => {
+                let entered = self.entered_destination(cx);
+                if let Some(draft) = &mut self.draft
+                    && draft.space.matches(revision, entered)
+                {
+                    draft.space.result = Some(result);
+                } else if self.settings
+                    && self.default_folder_space.matches(
+                        revision,
+                        absolute_folder(&self.default_folder_field.read(cx).text),
+                    )
+                {
+                    self.default_folder_space.result = Some(result);
+                }
+            }
             Event::Prepared(revision, result) => {
                 if let Some(draft) = &mut self.draft
                     && draft.revision == revision
                 {
                     draft.previewing = false;
                     match result {
-                        Ok(files) => {
+                        Ok(mut files) => {
+                            files.sort_by(|left, right| {
+                                Path::new(&left.path).cmp(Path::new(&right.path))
+                            });
                             draft.reviewed = files.first().map(|file| file.index);
                             if files.is_empty() {
                                 draft.error =
@@ -725,11 +918,12 @@ impl Desktop {
                     match result {
                         Ok(id) => {
                             self.settings = false;
+                            self.web_password = None;
                             self.inspector_tab = InspectorTab::Overview;
                             self.inspector_open = true;
                             self.inspector_scroll.set_offset(gpui::Point::default());
                             self.selected = Some(id);
-                            self.filter = 0;
+                            self.filter = LibraryFilter::ALL;
                             self.search
                                 .update(cx, |field, cx| field.set(String::new(), cx));
                             self.close_add(window, cx);
@@ -809,13 +1003,13 @@ impl Desktop {
                 }
                 if target == Picker::MigrationDestination {
                     if let Some((index, field)) = view.migration_picker.take()
+                        && view.migration_destinations.get(&index) == Some(&field)
                         && let Ok(Some(path)) =
                             result.map(|paths| paths.and_then(|paths| paths.into_iter().next()))
                     {
                         field.update(cx, |field, cx| {
                             field.set(path.to_string_lossy().into_owned(), cx)
                         });
-                        view.migration_invalid.remove(&index);
                         cx.notify();
                     }
                     return;
@@ -878,6 +1072,7 @@ impl Desktop {
             Source::File(_) => None,
         };
         draft.error = None;
+        draft.preview_started = Instant::now();
         draft.previewing = self
             .commands
             .send(Command::Prepare(draft.revision, source))
@@ -958,7 +1153,8 @@ impl Desktop {
             .transfers
             .iter()
             .filter(|row| {
-                (self.filter == 0 || row.state == FILTERS[self.filter]) && self.matches_query(row)
+                let options = self.management.options.get(&row.id);
+                self.filter.matches(row, options) && self.matches_query(row, options)
             })
             .collect();
         match self.sort {
@@ -982,16 +1178,11 @@ impl Desktop {
         rows
     }
 
-    fn matches_query(&self, row: &Transfer) -> bool {
-        let options = self.management.options.get(&row.id);
+    fn matches_query(&self, row: &Transfer, options: Option<&TransferOptions>) -> bool {
         if let Some(category) = self.query.strip_prefix("category:") {
-            options.is_some_and(|o| o.category.to_lowercase() == category.trim())
+            LabelKind::Category.matches(options, category.trim())
         } else if let Some(tag) = self.query.strip_prefix("tag:") {
-            options.is_some_and(|o| {
-                o.tags
-                    .split(", ")
-                    .any(|name| name.to_lowercase() == tag.trim())
-            })
+            LabelKind::Tag.matches(options, tag.trim())
         } else {
             self.query.is_empty()
                 || row.name.to_lowercase().contains(&self.query)
@@ -1004,9 +1195,26 @@ impl Desktop {
 
     fn sample_rates(&mut self, transfers: &[Transfer]) {
         let now = Instant::now();
+        let mut previous = std::mem::replace(
+            &mut self.download_history,
+            HashMap::with_capacity(transfers.len()),
+        );
+        for row in transfers {
+            let mut history = previous.remove(&row.id).unwrap_or_default();
+            while history
+                .front()
+                .is_some_and(|&(at, _)| now - at > RATE_WINDOW)
+            {
+                history.pop_front();
+            }
+            if row.download_rate > 0 {
+                history.push_back((now, row.download_rate));
+            }
+            self.download_history.insert(row.id, history);
+        }
         if self
             .last_rate_sample
-            .is_some_and(|last| now - last < Duration::from_secs(4))
+            .is_some_and(|last| now - last < RATE_INTERVAL)
         {
             return;
         }
@@ -1021,21 +1229,19 @@ impl Desktop {
             }
             history.push_back(rate);
         }
-        let mut previous = std::mem::take(&mut self.download_history);
-        for row in transfers {
-            let mut history = previous.remove(&row.id).unwrap_or_default();
-            if history.len() == RATE_SAMPLES {
-                history.pop_front();
-            }
-            history.push_back(row.download_rate);
-            self.download_history.insert(row.id, history);
-        }
     }
 
     fn reset_list_scroll(&self) {
         self.list_scroll.set_offset(gpui::Point::default());
         self.narrow_scroll.set_offset(gpui::Point::default());
         self.virtual_list.scroll_to(ListOffset::default());
+    }
+
+    fn set_library_filter(&mut self, filter: LibraryFilter, cx: &mut Context<Self>) {
+        self.filter = filter;
+        self.reset_list_scroll();
+        self.sync_inspector();
+        cx.notify();
     }
 
     fn select_relative(&mut self, down: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -1087,6 +1293,7 @@ impl Desktop {
     fn open_transfer(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
         if self.selected != Some(id) || !self.inspector_open {
             self.inspector_scroll.set_offset(Point::default());
+            self.file_priority_open = None;
         }
         self.selected = Some(id);
         self.inspector_open = true;
@@ -1100,6 +1307,7 @@ impl Desktop {
 
     fn close_inspector(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.inspector_open = false;
+        self.file_priority_open = None;
         self.sync_inspector();
         if self.visible_rows().is_empty() {
             window.focus(&self.focus);
@@ -1258,6 +1466,15 @@ impl Desktop {
         self.destination.update(cx, |field, cx| field.set(text, cx));
     }
 
+    fn check_destination_space(&mut self, cx: &mut Context<Self>) {
+        let entered = self.entered_destination(cx);
+        if let Some(draft) = &mut self.draft
+            && let Some(command) = draft.space.request(entered, &mut self.revision)
+        {
+            self.send(command, cx);
+        }
+    }
+
     fn entered_destination(&self, cx: &Context<Self>) -> Option<PathBuf> {
         absolute_folder(&self.destination.read(cx).text)
     }
@@ -1308,9 +1525,19 @@ impl Desktop {
             return;
         }
         self.settings = open;
+        self.web_password = None;
+        if !open {
+            self.default_folder_space = SpaceCheck::default();
+            self.close_network_choices(cx);
+        }
         self.sort_open = false;
         self.sync_inspector();
         if open {
+            for form in &mut self.settings_forms {
+                if !form.as_ref().is_some_and(Editor::busy) {
+                    *form = None;
+                }
+            }
             self.settings_section = None;
             self.settings_scroll.set_offset(Point::default());
             self.folder_error = None;
@@ -1340,11 +1567,7 @@ impl Desktop {
             .filter(|_| self.inspector_tab == InspectorTab::Files)
             .map(|row| row.id);
         let live = row.and_then(|row| match self.inspector_tab {
-            InspectorTab::Overview
-                if matches!(row.state.as_str(), "Downloading" | "Waiting for peers") =>
-            {
-                Some(LiveInspector::Pieces(row.id))
-            }
+            InspectorTab::Overview => Some(LiveInspector::Overview(row.id)),
             InspectorTab::Peers => Some(LiveInspector::Peers(row.id)),
             InspectorTab::Trackers => Some(LiveInspector::Trackers(row.id)),
             _ => None,
@@ -1376,68 +1599,59 @@ impl Desktop {
     ) -> Div {
         let collapsed = self.preferences.collapsed;
         let mut counts = [0; FILTERS.len()];
-        counts[0] = self.transfers.len();
         for transfer in &self.transfers {
-            if let Some(index) = FILTERS.iter().position(|state| *state == transfer.state) {
-                counts[index] += 1;
+            for (index, count) in counts.iter_mut().enumerate() {
+                *count += usize::from(LibraryFilter::matches_status(index, transfer));
             }
         }
-        let toggle = nav_icon(
-            "toggle-sidebar",
-            if collapsed {
-                "panel-left-open"
-            } else {
-                "panel-left-close"
-            },
-            if collapsed {
-                "Expand sidebar"
-            } else {
-                "Collapse sidebar for Focus mode"
-            },
-            palette,
-        )
-        .bg(palette.field)
-        .border_color(palette.line)
-        .when(collapsed, |el| el.bg(palette.select))
-        .on_click(cx.listener(|view, _, _, cx| view.toggle_sidebar(cx)));
+        let toggle = || {
+            nav_icon(
+                "toggle-sidebar",
+                if collapsed {
+                    "panel-left-open"
+                } else {
+                    "panel-left-close"
+                },
+                if collapsed {
+                    "Expand sidebar"
+                } else {
+                    "Collapse sidebar for Focus mode"
+                },
+                palette,
+            )
+            .when(collapsed, |el| el.bg(palette.select))
+            .on_click(cx.listener(|view, _, _, cx| view.toggle_sidebar(cx)))
+        };
         let brand = div()
             .flex()
             .flex_none()
             .items_center()
-            .gap_2()
+            .gap_1()
             .when(collapsed, |el| el.flex_col())
-            .when(!wrapped, |el| el.mb(px(24.)))
-            .child(img(BRAND).size(px(34.)).flex_none())
+            .when(!wrapped, |el| el.mb_1())
+            .child(img(BRAND).size(px(32.)).flex_none())
             .when(!collapsed, |el| {
-                el.child(self.heading("Fero", 24.).ml(px(2.)).mr_auto())
+                el.child(self.heading("fero", 22.).ml(px(2.)).mr_auto())
             })
             .when(!wrapped, |el| el.justify_between())
-            .child(toggle);
+            .child(toggle());
         let settings = if collapsed {
             nav_icon("settings", "settings", "Settings", palette).w_full()
         } else {
             control("settings", palette)
                 .px_2()
-                .py_1p5()
+                .h(px(34.))
                 .gap_2()
                 .text_size(px(12.))
                 .child(icon("settings", palette.quiet, 16.))
                 .child("Settings")
         }
         .on_click(cx.listener(|view, _, window, cx| view.show_settings(true, window, cx)));
-        let (heading, settings_link) = if wrapped {
-            (
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .w_full()
-                    .child(brand)
-                    .child(settings),
-                None,
-            )
+        let route = &self.management.active_network;
+        let route_ink = if self.management.network_problem.is_some() {
+            palette.danger
         } else {
-            (brand, Some(settings))
+            palette.accent_ink
         };
 
         let sidebar = div()
@@ -1445,14 +1659,12 @@ impl Desktop {
             .flex()
             .flex_none()
             .gap_2()
-            .bg(palette.rail)
-            .border_color(palette.line)
+            .bg(palette.paper)
             .when(wrapped, |el| {
                 el.flex_row()
                     .flex_wrap()
                     .items_center()
                     .w(width)
-                    .border_b_1()
                     .px(px(11.))
                     .py(px(9.))
             })
@@ -1461,7 +1673,6 @@ impl Desktop {
                     .flex_col()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .border_r_1()
                     .px(px(if width < px(732.) {
                         5.
                     } else if collapsed || width < px(1116.) {
@@ -1469,14 +1680,15 @@ impl Desktop {
                     } else {
                         13.
                     }))
-                    .pt(px(25.))
-                    .pb_4()
+                    .pt(px(13.))
+                    .pb_2()
             })
-            .child(heading)
+            .when(!wrapped, |el| el.child(brand))
             .when(!wrapped && !collapsed, |el| {
                 el.child(
                     div()
                         .px_2()
+                        .font_family(MONO_FONT)
                         .text_size(px(10.))
                         .font_weight(FontWeight::BOLD)
                         .text_color(palette.quiet)
@@ -1486,55 +1698,113 @@ impl Desktop {
             .child(
                 div()
                     .flex()
-                    .gap(px(3.))
+                    .gap(px(4.))
                     .when(wrapped, |el| el.flex_row().flex_wrap().w_full())
-                    .when(!wrapped, |el| el.flex_col().flex_1())
-                    .children(FILTERS.into_iter().zip(counts).enumerate().map(
-                        |(index, (label, count))| {
-                            let id = ("filter", index);
-                            let active = index == self.filter;
-                            let icon_palette = if active {
-                                Palette {
-                                    quiet: palette.accent,
-                                    ..palette
-                                }
-                            } else {
-                                palette
-                            };
-                            let item = if collapsed {
-                                nav_icon(id, FILTER_ICONS[index], label, icon_palette)
-                            } else {
-                                control(id, palette)
-                                    .px_2()
-                                    .gap_2()
-                                    .h(px(if wrapped { 32. } else { 35. }))
-                                    .text_size(px(12.))
-                                    .child(icon(FILTER_ICONS[index], icon_palette.quiet, 16.))
-                                    .child(div().flex_1().child(label))
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(palette.quiet)
-                                            .child(count.to_string()),
-                                    )
-                            };
-                            item.when(active, |el| {
-                                el.bg(palette.select)
-                                    .text_color(palette.accent)
-                                    .font_weight(FontWeight::BOLD)
-                            })
-                            .on_click(cx.listener(
-                                move |view, _, _, cx| {
-                                    view.filter = index;
-                                    view.reset_list_scroll();
-                                    view.sync_inspector();
-                                    cx.notify();
-                                },
-                            ))
-                        },
-                    )),
+                    .when(!wrapped, |el| el.flex_col().flex_none())
+                    .children(FILTER_ORDER.map(|index| {
+                        let id = ("filter", index);
+                        let active = self.filter == LibraryFilter::Status(index);
+                        let state_ink = state_color(FILTERS[index], palette);
+                        let icon_palette = if active {
+                            Palette {
+                                quiet: if wrapped { palette.paper } else { palette.ink },
+                                ..tab_palette(palette, wrapped)
+                            }
+                        } else {
+                            Palette {
+                                quiet: state_ink,
+                                ..palette
+                            }
+                        };
+                        let item = if collapsed {
+                            nav_icon(id, FILTER_ICONS[index], FILTERS[index], icon_palette)
+                                .h(px(36.))
+                                .rounded(px(12.))
+                        } else {
+                            control(id, icon_palette)
+                                .flex_none()
+                                .px(px(if wrapped { 7. } else { 10. }))
+                                .gap_2()
+                                .h(px(if wrapped { 31. } else { 34. }))
+                                .when(!wrapped, |el| el.rounded(px(12.)))
+                                .when(wrapped, |el| el.bg(palette.field))
+                                .text_size(px(12.))
+                                .child(icon(FILTER_ICONS[index], icon_palette.quiet, 16.))
+                                .child(div().flex_1().child(FILTER_LABELS[index]))
+                                .child(
+                                    div()
+                                        .font_family(MONO_FONT)
+                                        .text_size(px(11.))
+                                        .text_color(icon_palette.quiet)
+                                        .child(counts[index].to_string()),
+                                )
+                        };
+                        item.when(active, |el| {
+                            el.bg(if wrapped { palette.ink } else { palette.rail })
+                                .text_color(if wrapped { palette.paper } else { palette.ink })
+                                .font_weight(FontWeight::BOLD)
+                        })
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.set_library_filter(LibraryFilter::Status(index), cx);
+                        }))
+                    })),
             )
-            .children(settings_link);
+            .when(!collapsed, |el| {
+                el.children(
+                    [LabelKind::Category, LabelKind::Tag]
+                        .into_iter()
+                        .filter_map(|kind| self.sidebar_labels(kind, palette, wrapped, cx)),
+                )
+            })
+            .when(!wrapped, |el| el.child(div().flex_1()))
+            .when(!wrapped && !collapsed, |el| {
+                el.child(
+                    control("route-status", palette)
+                        .bg(palette.rail)
+                        .rounded(px(14.))
+                        .p_2()
+                        .gap_2()
+                        .child(icon("settings", route_ink, 16.))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .child(
+                                    div()
+                                        .text_size(px(12.))
+                                        .font_weight(FontWeight::BOLD)
+                                        .truncate()
+                                        .child(settings::network_route_text(route)),
+                                )
+                                .child(
+                                    quiet(
+                                        if self.management.network_problem.is_some() {
+                                            "Route unavailable".into()
+                                        } else if route.listen_port == 0 {
+                                            "Automatic port".into()
+                                        } else {
+                                            format!("Port {}", route.listen_port)
+                                        },
+                                        palette,
+                                    )
+                                    .font_family(MONO_FONT)
+                                    .text_size(px(10.))
+                                    .truncate(),
+                                ),
+                        )
+                        .on_click(cx.listener(|view, _, window, cx| {
+                            view.open_settings_section(SettingsSection::Network, window, cx);
+                        })),
+                )
+            })
+            .when(wrapped && !self.selecting, |el| {
+                el.child(self.sort_control(palette, true, cx))
+                    .when(!self.transfers.is_empty(), |el| {
+                        el.child(self.selection_mode_button(palette, cx))
+                    })
+                    .child(toggle())
+            })
+            .child(settings);
         div()
             .relative()
             .flex()
@@ -1546,23 +1816,199 @@ impl Desktop {
             })
     }
 
+    fn sidebar_labels(
+        &self,
+        kind: LabelKind,
+        palette: Palette,
+        wrapped: bool,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        let tags = kind == LabelKind::Tag;
+        let section = if tags { "Tags" } else { "Categories" };
+        let mut entries = kind
+            .counts(
+                self.transfers
+                    .iter()
+                    .filter_map(|row| self.management.options.get(&row.id)),
+            )
+            .peekable();
+        entries.peek()?;
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .gap_1()
+                .when(wrapped, |el| el.w_full())
+                .child(
+                    div()
+                        .px_2()
+                        .font_family(MONO_FONT)
+                        .text_size(px(10.))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(palette.quiet)
+                        .child(section),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap_1()
+                        .when(tags || wrapped, |el| el.flex_wrap())
+                        .when(!tags && !wrapped, |el| el.flex_col())
+                        .children(entries.map(|(key, name, count)| {
+                            let id = gpui::SharedString::from(format!("{section}:{key}"));
+                            let label = if tags {
+                                format!("#{name}")
+                            } else {
+                                name.to_owned()
+                            };
+                            let filter = LibraryFilter::Label(kind, key);
+                            let active = self.filter == filter;
+                            control(id, palette)
+                                .min_w_0()
+                                .max_w_full()
+                                .gap_2()
+                                .px_2()
+                                .h(px(if tags { 28. } else { 34. }))
+                                .text_size(px(12.))
+                                .when(!tags, |el| {
+                                    el.rounded(px(12.)).child(icon(
+                                        "folder-open",
+                                        palette.quiet,
+                                        16.,
+                                    ))
+                                })
+                                .when(active, |el| {
+                                    el.bg(palette.select).font_weight(FontWeight::BOLD)
+                                })
+                                .tooltip(make_tooltip(label.clone(), palette))
+                                .child(div().min_w_0().flex_1().truncate().child(label))
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .font_family(MONO_FONT)
+                                        .text_size(px(11.))
+                                        .text_color(palette.quiet)
+                                        .child(count.to_string()),
+                                )
+                                .on_click(cx.listener(move |view, _, _, cx| {
+                                    let filter = if view.filter == filter {
+                                        LibraryFilter::ALL
+                                    } else {
+                                        filter.clone()
+                                    };
+                                    view.set_library_filter(filter, cx);
+                                }))
+                        })),
+                ),
+        )
+    }
+
+    fn library_toolbar(
+        &self,
+        palette: Palette,
+        toolbar_width: Pixels,
+        wrapped: bool,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
+        let compact = toolbar_width < px(640.);
+        let icon_only = toolbar_width < px(400.) || wrapped;
+        div()
+            .flex()
+            .flex_none()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .when(wrapped, |el| el.child(img(BRAND).size(px(30.)).flex_none()))
+            .child(
+                field_box(palette)
+                    .id("search-frame")
+                    .rounded_full()
+                    .flex()
+                    .flex_1()
+                    .min_w(px(100.))
+                    .items_center()
+                    .gap(px(10.))
+                    .px(px(14.))
+                    .min_h(px(40.))
+                    .bg(palette.rail)
+                    .child(icon("magnifier", palette.quiet, 16.))
+                    .when(
+                        palette.keyboard_focus && self.search.read(cx).focus.is_focused(window),
+                        |el| el.border_color(palette.focus_ring),
+                    )
+                    .when(palette.interactive, |el| {
+                        el.child(div().flex_1().min_w_0().child(self.search.clone()))
+                    })
+                    .when(!palette.interactive, |el| {
+                        let search = &self.search.read(cx).text;
+                        let text = if search.is_empty() {
+                            "Search transfers"
+                        } else {
+                            search
+                        };
+                        el.child(quiet(text.to_owned(), palette).truncate())
+                    })
+                    .when(!compact, |el| {
+                        el.child(
+                            quiet(
+                                if cfg!(target_os = "macos") {
+                                    "⌘ F"
+                                } else {
+                                    "Ctrl F"
+                                },
+                                palette,
+                            )
+                            .flex_none()
+                            .font_family(MONO_FONT)
+                            .text_size(px(10.)),
+                        )
+                    }),
+            )
+            .when(!wrapped, |el| {
+                el.child(self.sort_control(palette, compact, cx))
+                    .when(!self.transfers.is_empty(), |el| {
+                        el.child(self.selection_mode_button(palette, cx))
+                    })
+            })
+            .child(
+                button(
+                    "open-add",
+                    if icon_only {
+                        div().child(icon("add", palette.on_accent, 17.))
+                    } else {
+                        icon_label("add", "Add Torrent", palette.on_accent)
+                    },
+                    palette,
+                    true,
+                )
+                .h(px(40.))
+                .flex_none()
+                .when(icon_only, |el| el.w(px(40.)).px_0())
+                .tooltip(make_tooltip("Add Torrent", palette))
+                .on_click(cx.listener(|view, _, window, cx| view.begin_add(None, window, cx))),
+            )
+    }
+
     fn library(
         &self,
         rows: &[&Transfer],
         palette: Palette,
-        columns: TransferColumns,
+        list_width: Pixels,
         scroll_workspace: bool,
         window: &Window,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let width = window.viewport_size().width;
         let narrow = width < px(732.);
-        let inset = if narrow {
-            14.
-        } else if width < px(1116.) {
-            19.
-        } else {
-            26.
+        let name_width = (list_width
+            - px(26. + 36. + ROW_STATE_WIDTH + ROW_PROGRESS_WIDTH + ROW_RATE_WIDTH))
+        .max(px(0.));
+        let columns = (!self.selecting && name_width >= px(100.)).then_some(name_width);
+        let row_palette = Palette {
+            keyboard_focus: palette.keyboard_focus && self.rows_focus.is_focused(window),
+            ..palette
         };
         let row_tab = self
             .selected
@@ -1577,121 +2023,32 @@ impl Desktop {
             .min_h_0()
             .when(scroll_workspace, |el| el.flex_none())
             .when(!scroll_workspace, |el| el.flex_1())
-            .px(px(inset))
-            .pt(px(if narrow { 20. } else { 29. }))
-            .pb(px(if narrow { 16. } else { 22. }))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .mb(px(if narrow { 13. } else { 21. }))
-                    .child(self.heading("Transfers", heading_size(width, 31.)))
-                    .child(
-                        button(
-                            "open-add",
-                            icon_label("add", "Add Torrent", palette.on_accent),
-                            palette,
-                            true,
-                        )
-                        .text_size(px(13.))
-                        .min_h(px(39.))
-                        .flex_none()
-                        .on_click(
-                            cx.listener(|view, _, window, cx| view.begin_add(None, window, cx)),
-                        ),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .mb(px(if narrow { 12. } else { 20. }))
-                    .child(
-                        field_box(palette)
-                            .id("search-frame")
-                            .rounded_full()
-                            .flex()
-                            .flex_1()
-                            .min_w_0()
-                            .items_center()
-                            .gap(px(10.))
-                            .px(px(14.))
-                            .min_h(px(40.))
-                            .child(icon("magnifier", palette.quiet, 16.))
-                            .when(
-                                palette.keyboard_focus
-                                    && self.search.read(cx).focus.is_focused(window),
-                                |el| el.border_color(palette.focus_ring),
-                            )
-                            .when(palette.interactive, |el| {
-                                el.child(div().flex_1().min_w_0().child(self.search.clone()))
-                            })
-                            .when(!palette.interactive, |el| {
-                                let search = &self.search.read(cx).text;
-                                let text = if search.is_empty() {
-                                    "Search transfers"
-                                } else {
-                                    search
-                                };
-                                el.child(
-                                    div()
-                                        .text_color(palette.quiet)
-                                        .truncate()
-                                        .child(text.to_owned()),
-                                )
-                            })
-                            .when(!columns.stacked, |el| {
-                                el.child(
-                                    div()
-                                        .flex_none()
-                                        .px(px(5.))
-                                        .rounded_full()
-                                        .border_1()
-                                        .border_color(palette.line)
-                                        .text_size(px(10.))
-                                        .text_color(palette.quiet)
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child(if cfg!(target_os = "macos") {
-                                            "⌘ F"
-                                        } else {
-                                            "Ctrl F"
-                                        }),
-                                )
-                            }),
-                    )
-                    .child(self.sort_control(palette, columns.stacked, cx)),
-            )
-            .when(!self.transfers.is_empty(), |el| {
-                el.child(self.selection_toolbar(rows, palette, cx))
-            })
-            .child(
+            .px(px(library_inset(width)))
+            .pt(px(if narrow { 4. } else { 0. }))
+            .pb_2()
+            .when(columns.is_some() && !rows.is_empty(), |el| el.child(
                 div()
                     .flex()
                     .flex_none()
                     .items_center()
                     .min_h(px(30.))
-                    .px(px(columns.inset + 1.))
-                    .gap(px(columns.gap))
+                    .px(px(13.))
+                    .gap_3()
+                    .font_family(MONO_FONT)
                     .text_size(px(10.))
                     .font_weight(FontWeight::BOLD)
                     .text_color(palette.quiet)
                     .child(div().flex_1().child("NAME"))
-                    .when(!columns.stacked, |el| {
-                        el.child(div().w(px(columns.progress)).flex_none().child("PROGRESS"))
-                    })
+                    .child(div().w(px(ROW_STATE_WIDTH)).flex_none().child("STATE"))
+                    .child(div().w(px(ROW_PROGRESS_WIDTH)).flex_none().child("PROGRESS"))
                     .child(
                         div()
-                            .w(px(columns.rate))
+                            .w(px(ROW_RATE_WIDTH))
                             .flex_none()
                             .text_right()
-                            .child("RATE / ETA"),
+                            .child("RATE · ETA"),
                     )
-                    .when(columns.inline_actions, |el| {
-                        el.child(div().w(px(ROW_ACTIONS_WIDTH)).text_right().child("ACTIONS"))
-                    }),
-            )
+            ))
             .child(
                 div()
                     .id("rows")
@@ -1730,51 +2087,66 @@ impl Desktop {
                         let fresh = self.transfers.is_empty();
                         let (title, help) = if fresh {
                             (
-                                "No transfers yet",
-                                "Add a magnet link or torrent file to begin.",
+                                "Nothing to carry yet",
+                                "Paste a magnet link, drop a .torrent file anywhere on this window, or bring over a qBittorrent library.",
                             )
                         } else {
                             (
-                                "No matching transfers",
-                                "Try a different search or status filter.",
+                                "No transfers match",
+                                if self.query.is_empty() {
+                                    "There are no transfers that match this filter."
+                                } else {
+                                    "Try a different search or clear the filter."
+                                },
                             )
                         };
                         el.child(reveal(
                             div()
                                 .flex()
+                                .flex_1()
                                 .flex_col()
-                                .items_start()
-                                .gap(px(9.))
-                                .py(px(46.))
-                                .px_3()
-                                .child(self.heading(title, 21.))
-                                .child(div().text_color(palette.quiet).child(help))
+                                .justify_center()
+                                .items_center()
+                                .text_center()
+                                .gap_3()
+                                .rounded(px(22.))
+                                .bg(palette.rail)
+                                .py_6()
+                                .px_4()
+                                .when(fresh, |el| el.child(
+                                    div().flex().flex_col().gap_1().children(
+                                        [[true, false, true, false, false, true], [false, true, false, true, true, false]]
+                                            .map(|row| div().flex().gap_1().children(row.map(|filled| {
+                                                div().size(px(14.)).rounded(px(3.))
+                                                    .bg(if filled { palette.accent } else { palette.field })
+                                            }))),
+                                    ),
+                                ))
+                                .child(self.heading(title, 23.))
+                                .child(div().max_w(px(312.)).text_sm().text_color(palette.quiet).child(help))
                                 .child(
-                                    button(
-                                        "empty-action",
-                                        if fresh {
-                                            "Add Torrent"
-                                        } else {
-                                            "Clear filters"
-                                        },
-                                        palette,
-                                        false,
-                                    )
-                                    .on_click(cx.listener(
-                                        move |view, _, window, cx| {
-                                            if fresh {
-                                                view.begin_add(None, window, cx);
-                                            } else {
-                                                view.filter = 0;
+                                    div().flex().flex_wrap().justify_center().gap_2()
+                                    .when(fresh, |el| el
+                                        .child(button("empty-add", icon_label("add", "Add Torrent", palette.on_accent), palette, true)
+                                            .on_click(cx.listener(|view, _, window, cx| view.begin_add(None, window, cx))))
+                                        .child(button("empty-import", icon_label("arrow-down", "Import from qBittorrent", palette.quiet), palette, false)
+                                            .on_click(cx.listener(|view, _, window, cx| {
+                                                view.open_settings_section(SettingsSection::Import, window, cx);
+                                            }))))
+                                    .when(!fresh && !self.query.is_empty(), |el| el
+                                        .child(button("clear-search", icon_label("close", "Clear search", palette.quiet), palette, false)
+                                            .on_click(cx.listener(|view, _, window, cx| {
                                                 view.search.update(cx, |field, cx| {
                                                     field.set(String::new(), cx)
                                                 });
-                                                view.reset_list_scroll();
-                                                view.sync_inspector();
-                                                cx.notify();
-                                            }
-                                        },
-                                    )),
+                                                window.focus(&view.search.read(cx).focus);
+                                            }))))
+                                    .when(!fresh && self.filter != LibraryFilter::ALL, |el| el
+                                        .child(button("clear-filter", icon_label("list", "Clear filter", palette.quiet), palette, false)
+                                            .on_click(cx.listener(|view, _, window, cx| {
+                                                view.set_library_filter(LibraryFilter::ALL, cx);
+                                                window.focus(&view.focus);
+                                            })))),
                                 ),
                             ("empty-library-in", usize::from(fresh)),
                             palette.motion,
@@ -1782,7 +2154,7 @@ impl Desktop {
                     })
                     .when(!virtualized, |el| {
                         el.children(rows.iter().map(|row| {
-                            self.row(row, row_tab == Some(row.id), columns, palette, cx)
+                            self.row(row, row_tab == Some(row.id), columns, row_palette, cx)
                         }))
                     })
                     .when(virtualized, |el| {
@@ -1808,7 +2180,7 @@ impl Desktop {
                                                         row,
                                                         row_tab == Some(id),
                                                         columns,
-                                                        palette,
+                                                        row_palette,
                                                         cx,
                                                     )
                                                 },
@@ -1839,7 +2211,12 @@ impl Desktop {
             .child(
                 button(
                     "sort-transfers",
-                    if narrow { "Sort" } else { label },
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(quiet("Sort", palette))
+                        .when(!narrow, |el| el.child(label)),
                     palette,
                     false,
                 )
@@ -1867,10 +2244,8 @@ impl Desktop {
                             .occlude()
                             .mt_1()
                             .w(px(160.))
-                            .rounded(px(18.))
+                            .rounded(px(14.))
                             .p_1()
-                            .border_1()
-                            .border_color(palette.line)
                             .bg(palette.rail)
                             .shadow_md()
                             .children(SortBy::OPTIONS.into_iter().enumerate().map(
@@ -1878,7 +2253,11 @@ impl Desktop {
                                     control(("sort-option", i), palette)
                                         .px_2()
                                         .py_1p5()
+                                        .gap_2()
                                         .text_sm()
+                                        .child(div().w(px(14.)).when(sort == self.sort, |el| {
+                                            el.child(icon("check", palette.accent_ink, 14.))
+                                        }))
                                         .child(label)
                                         .when(sort == self.sort, |el| el.bg(palette.select))
                                         .on_click(cx.listener(move |view, _, window, cx| {
@@ -1902,257 +2281,218 @@ impl Desktop {
         &self,
         row: &Transfer,
         selected: bool,
-        columns: TransferColumns,
+        name_width: Option<Pixels>,
         palette: Palette,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let id = row.id;
         let bulk_checked = self.bulk_selection.contains(&id);
         let (transfer_rate, eta) = row_rate(row);
-        let actions = || self.transfer_actions(row, palette, cx);
-        let progress_cell = || {
+        let name = || {
             div()
-                .flex()
-                .gap(px(6.))
-                .text_size(px(if columns.stacked { 10. } else { 12. }))
-                .line_height(px(16.))
+                .min_w_0()
+                .truncate()
+                .text_size(px(13.))
                 .font_weight(FontWeight::SEMIBOLD)
-                .when(columns.stacked, |el| {
-                    el.flex_row_reverse()
-                        .items_center()
-                        .h(px(16.))
-                        .child(percent(row))
-                        .child(div().flex_1().child(progress(row, 5., palette)))
-                })
-                .when(!columns.stacked, |el| {
-                    el.flex_col()
-                        .w(px(columns.progress))
-                        .flex_none()
-                        .text_right()
-                        .child(percent(row))
-                        .child(progress(row, 5., palette))
-                })
+                .child(row.name.clone())
         };
-        let name = div()
-            .flex()
-            .flex_col()
-            .gap(px(3.))
-            .w_full()
-            .min_w_0()
-            .child(
-                div()
-                    .w(px(columns.name))
-                    .h(px(19.))
-                    .truncate()
-                    .text_size(px(if columns.stacked { 13. } else { 14. }))
-                    .line_height(px(19.))
-                    .font_weight(FontWeight::BOLD)
-                    .child(row.name.clone()),
+        let category = self
+            .management
+            .options
+            .get(&id)
+            .map(|options| options.category.as_str())
+            .filter(|category| !category.is_empty());
+        let size_label = if row.size > 0 {
+            quantity(row.size)
+        } else {
+            "—".into()
+        };
+        let state = || {
+            div()
+                .flex_none()
+                .text_size(px(12.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(state_color(&row.state, palette))
+                .child(icon_label(
+                    FILTERS
+                        .iter()
+                        .position(|state| *state == row.state)
+                        .map_or("clock-circle", |i| FILTER_ICONS[i]),
+                    row.state.clone(),
+                    state_color(&row.state, palette),
+                ))
+        };
+        let rate_label = transfer_rate.map(|(direction, bytes)| {
+            format!(
+                "{} {}",
+                if direction == "arrow-up" {
+                    "↑"
+                } else {
+                    "↓"
+                },
+                rate(bytes)
             )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .h(px(15.))
-                    .gap(px(6.))
-                    .text_size(px(11.))
-                    .line_height(px(15.))
-                    .child(status_label(row, palette))
-                    .when(row.size > 0, |el| {
-                        el.child(
-                            div()
-                                .text_color(palette.quiet)
-                                .child(format!("·  {}", quantity(row.size))),
-                        )
-                    }),
-            );
+        });
+        let meter = |height| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(progress(row, height, palette, true))
+        };
+        let active = self.selected == Some(id) && !self.selecting;
+        let highlighted = active || (!self.selecting && selected && self.inspector_open);
         div()
             .id(("row", id as usize))
             .flex()
             .flex_col()
             .flex_none()
             .justify_center()
-            .gap(px(4.))
-            .px(px(columns.inset))
-            .min_h(px(if self.preferences.compact {
-                58.
-            } else if columns.stacked {
-                67.
-            } else {
-                71.
-            }))
-            .py(px(if self.preferences.compact {
-                7.
-            } else if columns.stacked {
-                8.
-            } else {
-                11.
-            }))
-            .rounded(px(CARD_RADIUS))
-            .when(columns.inline_actions, |el| el.rounded_full())
+            .gap_1()
+            .px_3()
+            .min_h(px(if self.preferences.compact { 48. } else { 61. }))
+            .py(px(if self.preferences.compact { 5. } else { 8. }))
+            .rounded(px(14.))
             .border_1()
-            .border_color(palette.line)
-            .bg(palette.paper.blend(Rgba {
-                a: 0.17,
-                ..palette.rail
-            }))
+            .border_color(gpui::transparent_black())
+            .when(self.selecting && bulk_checked, |el| el.bg(palette.chrome))
             .hover(move |el| el.bg(palette.hover))
             .when(row.name.len() > 48, |el| {
                 el.tooltip(make_tooltip(row.name.clone(), palette))
             })
-            .when(selected || bulk_checked, |el| {
-                el.bg(palette.select)
-                    .border_color(palette.outline)
-                    .shadow_sm()
-            })
+            .when(highlighted, |el| el.bg(palette.select))
             .when(selected && palette.keyboard_focus, |el| {
                 el.border_color(palette.focus_ring)
             })
             .cursor_pointer()
             .on_click(cx.listener(move |view, _, window, cx| {
-                if view.selecting && !view.bulk_selection.insert(id) {
-                    view.bulk_selection.remove(&id);
+                if view.selecting {
+                    if !view.bulk_selection.insert(id) {
+                        view.bulk_selection.remove(&id);
+                    }
+                    view.selected = Some(id);
+                    view.sync_inspector();
+                    window.focus(&view.rows_focus);
+                    cx.notify();
+                } else {
+                    view.open_transfer(id, window, cx);
                 }
-                view.open_transfer(id, window, cx);
             }))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(columns.gap))
-                    .child(
-                        div()
-                            .w(px(columns.tile))
-                            .flex_none()
-                            .flex()
-                            .justify_center()
-                            .child(if self.selecting {
-                                checkmark(bulk_checked, palette)
-                            } else {
-                                self.file_tile(&row.name, columns.tile - 2., palette)
-                            }),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .w(px(columns.name))
-                            .flex_none()
-                            .min_w_0()
-                            .gap(px(3.))
-                            .child(name)
-                            .when(columns.stacked, |el| el.child(progress_cell())),
-                    )
-                    .when(!columns.stacked, |el| el.child(progress_cell()))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_none()
-                            .w(px(columns.rate))
-                            .items_end()
-                            .gap(px(4.))
-                            .text_size(px(12.))
-                            .line_height(px(16.))
-                            .child(div().font_weight(FontWeight::BOLD).child(
-                                if let Some((direction, bytes)) = transfer_rate {
-                                    icon_label(direction, rate(bytes), palette.ink)
-                                } else {
-                                    div().child("—")
-                                },
-                            ))
-                            .when(row.state == "Downloading", |el| {
-                                el.child(
-                                    div()
-                                        .text_size(px(11.))
-                                        .text_color(palette.quiet)
-                                        .child(eta.map_or("—".into(), |eta| format!("{eta} left"))),
-                                )
-                            }),
-                    )
-                    .when(columns.inline_actions, |el| el.child(actions())),
-            )
-            .when(!columns.inline_actions, |el| {
-                el.child(div().flex().justify_end().child(actions()))
-            })
-    }
-
-    fn transfer_actions(&self, row: &Transfer, palette: Palette, cx: &Context<Self>) -> Div {
-        let id = row.id;
-        let paused = row.paused || !row.error.is_empty();
-        let destination = PathBuf::from(&row.destination);
-        let action = |id, symbol, tooltip| {
-            let color = if id == "row-delete" {
-                palette.danger
-            } else {
-                palette.quiet
-            };
-            control(id, palette)
-                .min_w(px(28.))
-                .w(px(28.))
-                .h(px(28.))
-                .flex_none()
-                .justify_center()
-                .child(icon(symbol, color, 17.))
-                .tooltip(make_tooltip(tooltip, palette))
-        };
-        div()
-            .flex()
-            .flex_none()
-            .justify_end()
-            .w(px(ROW_ACTIONS_WIDTH))
-            .gap(px(2.))
-            .child(
-                action(
-                    if paused { "row-resume" } else { "row-pause" },
-                    if paused { "play" } else { "pause" },
-                    if paused {
-                        "Resume torrent"
-                    } else {
-                        "Pause torrent"
-                    },
-                )
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    cx.stop_propagation();
-                    view.send(Command::Pause(id, !paused), cx);
-                })),
-            )
-            .child(
-                action("row-stop", "stop", "Stop and save progress").on_click(cx.listener(
-                    move |view, _, _, cx| {
-                        cx.stop_propagation();
-                        view.send(Command::Stop(id), cx);
-                    },
-                )),
-            )
-            .child(
-                action("row-folder", "folder-open", "Reveal download folder").on_click(
-                    move |_, _, cx| {
-                        cx.stop_propagation();
-                        cx.reveal_path(&destination);
-                    },
-                ),
-            )
-            .child(
-                action("row-remove", "list-minus", "Remove torrent and keep files").on_click(
-                    cx.listener(move |view, _, window, cx| {
-                        cx.stop_propagation();
-                        window.focus(&view.focus);
-                        view.send(Command::Remove(id, false), cx);
-                    }),
-                ),
-            )
-            .when(row.has_metadata, |el| {
+            .when_some(name_width, |el, width| {
                 el.child(
-                    action(
-                        "row-delete",
-                        "trash-bin-2",
-                        "Delete torrent and downloaded files…",
-                    )
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        cx.stop_propagation();
-                        view.delete_files(id, window, cx);
-                    })),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .w(width)
+                                .flex_none()
+                                .min_w_0()
+                                .child(name().w(width).h(px(18.)).line_height(px(18.)))
+                                .child(
+                                    quiet(
+                                        category.map_or_else(
+                                            || size_label.clone(),
+                                            |category| format!("{size_label} · {category}"),
+                                        ),
+                                        palette,
+                                    )
+                                    .font_family(MONO_FONT)
+                                    .text_size(px(11.))
+                                    .w(width)
+                                    .truncate(),
+                                ),
+                        )
+                        .child(state().w(px(ROW_STATE_WIDTH)))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .gap_2()
+                                .w(px(ROW_PROGRESS_WIDTH))
+                                .child(meter(13.))
+                                .child(
+                                    div()
+                                        .w(px(34.))
+                                        .text_right()
+                                        .font_family(MONO_FONT)
+                                        .text_size(px(11.))
+                                        .child(percent(row)),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_none()
+                                .w(px(ROW_RATE_WIDTH))
+                                .items_end()
+                                .font_family(MONO_FONT)
+                                .text_size(px(11.))
+                                .line_height(px(16.))
+                                .child(rate_label.as_deref().unwrap_or("—").to_owned())
+                                .when_some(eta.as_ref(), |el, eta| {
+                                    el.child(quiet(eta.clone(), palette).text_size(px(11.)))
+                                }),
+                        ),
+                )
+            })
+            .when(name_width.is_none(), |el| {
+                el.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .when(self.selecting, |el| {
+                            el.child(checkmark(bulk_checked, palette))
+                        })
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(name().flex_1())
+                                        .child(state()),
+                                )
+                                .child(
+                                    div().flex().items_center().gap_2().child(meter(6.)).child(
+                                        quiet(percent(row), palette)
+                                            .font_family(MONO_FONT)
+                                            .text_size(px(11.)),
+                                    ),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .justify_between()
+                                        .gap_2()
+                                        .font_family(MONO_FONT)
+                                        .child(quiet(size_label, palette).text_size(px(11.)))
+                                        .child(
+                                            quiet(
+                                                match (rate_label, eta) {
+                                                    (Some(rate), Some(eta)) => {
+                                                        format!("{rate} · {eta}")
+                                                    }
+                                                    (Some(rate), None) => rate,
+                                                    _ => "—".into(),
+                                                },
+                                                palette,
+                                            )
+                                            .text_size(px(11.)),
+                                        ),
+                                ),
+                        ),
                 )
             })
     }
@@ -2166,9 +2506,8 @@ impl Desktop {
         extent: Pixels,
         cx: &Context<Self>,
     ) -> Div {
-        let wide = width >= px(1116.);
-        let split = below && width >= px(534.);
-        let inset = if wide { 20. } else { 16. };
+        let split = below && width >= px(534.) && self.inspector_tab == InspectorTab::Overview;
+        let inset = if width >= px(1116.) { 18. } else { 12. };
         let pane_width = if below {
             width
                 - px(if width < px(732.) && self.preferences.collapsed {
@@ -2179,11 +2518,11 @@ impl Desktop {
         } else {
             extent
         };
-        let pane_inner = pane_width - px(2. * inset);
+        let pane_inner = pane_width - px(2. * inset + 16.);
         let panel_width = if split {
             pane_inner - (pane_inner * 0.35).max(px(175.)) - px(25.)
         } else {
-            pane_inner - px(if below { 0. } else { 1. })
+            pane_inner
         };
         let frame = |pane: Stateful<Div>| {
             div()
@@ -2195,6 +2534,7 @@ impl Desktop {
                 .min_h_0()
                 .when(below, |el| el.h(extent))
                 .when(!below, |el| el.w(extent))
+                .p_2()
                 .child(reveal(pane, "inspector-in", palette.motion))
                 .child(
                     nav_icon(
@@ -2204,8 +2544,8 @@ impl Desktop {
                         palette,
                     )
                     .absolute()
-                    .top(px(17.))
-                    .right(px(8.))
+                    .top(px(16.))
+                    .right(px(15.))
                     .bg(palette.rail)
                     .on_click(cx.listener(|view, _, window, cx| view.close_inspector(window, cx))),
                 )
@@ -2223,16 +2563,14 @@ impl Desktop {
             .flex()
             .flex_col()
             .px(px(inset))
-            .pt(px(24.))
+            .pt(px(15.))
             .pb(px(19.))
             .bg(palette.rail)
+            .rounded(px(20.))
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .track_scroll(&self.inspector_scroll)
-            .border_color(palette.line)
-            .when(below, |el| el.border_t_1())
-            .when(!below, |el| el.border_l_1());
+            .track_scroll(&self.inspector_scroll);
         let Some(row) = row else {
             return frame(
                 pane.gap(px(6.))
@@ -2248,47 +2586,43 @@ impl Desktop {
         };
         let id = row.id;
         let paused = row.paused || !row.error.is_empty();
+        let destination = PathBuf::from(&row.destination);
         let (_, eta) = row_rate(row);
+        let category = self.management.options.get(&id).map(|opts| &opts.category);
         let title = div()
-            .flex()
-            .items_center()
-            .gap(px(11.))
             .min_w_0()
             .when(!split, |el| el.pr(px(24.)))
-            .child(self.file_tile(&row.name, 46., palette))
             .child(
                 div()
-                    .min_w_0()
-                    .flex_1()
-                    .child(
-                        self.heading(
-                            row.name.clone(),
-                            if !split && pane_width < px(300.) {
-                                20.
-                            } else {
-                                22.
-                            },
-                        )
-                        .id("inspected-name")
-                        .line_clamp(2)
-                        .tooltip(make_tooltip(row.name.clone(), palette)),
-                    )
-                    .child(
-                        status_label(row, palette)
-                            .mt_1()
-                            .text_size(px(11.))
-                            .line_height(px(15.)),
-                    ),
+                    .mb_1()
+                    .font_family(MONO_FONT)
+                    .text_size(px(10.))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(state_color(&row.state, palette))
+                    .child(match category.filter(|category| !category.is_empty()) {
+                        Some(category) => {
+                            format!("{} · {}", row.state.to_uppercase(), category.to_uppercase())
+                        }
+                        None => row.state.to_uppercase(),
+                    }),
+            )
+            .child(
+                self.heading(row.name.clone(), 22.)
+                    .id("inspected-name")
+                    .line_clamp(2)
+                    .tooltip(make_tooltip(row.name.clone(), palette)),
             );
-        let pieces = match &self.live_details {
-            Some(LiveDetails::Pieces(map_id, map)) if *map_id == id && !map.cells.is_empty() => {
-                Some(map)
+        let (pieces, stalled) = match &self.live_details {
+            Some(LiveDetails::Overview(map_id, map, stalled)) if *map_id == id => {
+                (map.as_ref().filter(|map| !map.cells.is_empty()), *stalled)
             }
-            _ => None,
+            _ => (None, None),
         };
-        let show_side_by_side = split && self.inspector_tab == InspectorTab::Overview;
+        let show_side_by_side = split;
         let downloaded = || {
-            div()
+            field_box(palette)
+                .rounded(px(14.))
+                .p_3()
                 .flex()
                 .flex_col()
                 .gap_2()
@@ -2296,15 +2630,17 @@ impl Desktop {
                     div()
                         .text_size(px(13.))
                         .font_weight(FontWeight::BOLD)
-                        .child("Downloaded"),
+                        .text_color(state_color(&row.state, palette))
+                        .child(row.state.clone()),
                 )
                 .child(
                     div()
                         .flex()
+                        .flex_wrap()
                         .items_end()
                         .justify_between()
                         .gap_2()
-                        .child(self.heading(percent(row), 39.))
+                        .child(self.heading(percent(row), 36.).flex_none())
                         .child(
                             quiet(
                                 if row.wanted > 0 {
@@ -2318,57 +2654,71 @@ impl Desktop {
                                 },
                                 palette,
                             )
+                            .font_family(MONO_FONT)
                             .pb_1()
                             .text_right()
                             .text_size(px(11.)),
                         ),
                 )
-                .child(progress(row, 6., palette))
+                .child(progress(row, 6., palette, false))
+                .child(
+                    quiet(
+                        eta.as_ref()
+                            .map_or_else(|| "ETA —".into(), |eta| format!("{eta} left")),
+                        palette,
+                    )
+                    .font_family(MONO_FONT),
+                )
         };
         let details = || {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(19.))
+                .gap(px(12.))
                 .min_w_0()
                 .when(!show_side_by_side, |el| el.child(downloaded()))
-                .when_some(pieces.filter(|_| show_side_by_side), |el, map| {
-                    el.child(download_pieces(map, panel_width, palette))
-                })
-                .child(
-                    div()
-                        .flex()
-                        .border_y_1()
-                        .border_color(palette.line)
-                        .children(
-                            [("Download", row.download_rate), ("Upload", row.upload_rate)]
-                                .into_iter()
-                                .enumerate()
-                                .map(|(i, (label, bytes))| {
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .py(px(10.))
-                                        .when(i == 1, |el| {
-                                            el.pl(px(14.)).border_l_1().border_color(palette.line)
-                                        })
-                                        .child(quiet(label, palette).text_size(px(11.)))
-                                        .child(
-                                            div()
-                                                .font_weight(FontWeight::BOLD)
-                                                .child(rate(bytes.into())),
-                                        )
-                                }),
-                        ),
-                )
-                .when_some(pieces.filter(|_| !show_side_by_side), |el, map| {
-                    el.child(download_pieces(map, panel_width, palette))
+                .when_some(stalled, |el, reason| el.child(quiet(reason, palette)))
+                .when_some(pieces, |el, map| {
+                    el.child(download_pieces(map, panel_width, palette)).child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .justify_between()
+                            .gap_2()
+                            .child(quiet("Swarm availability", palette))
+                            .child(
+                                div()
+                                    .font_family(MONO_FONT)
+                                    .text_xs()
+                                    .child(swarm_availability(map)),
+                            ),
+                    )
                 })
                 .when_some(self.download_history.get(&id), |el, history| {
-                    el.when(row.state == "Downloading" && history.len() > 1, |el| {
-                        el.child(download_chart(history, palette))
-                    })
+                    el.child(download_chart(history, palette))
                 })
+                .child(
+                    div().flex().gap_2().children(
+                        [
+                            ("Download", rate(row.download_rate.into())),
+                            ("Upload", rate(row.upload_rate.into())),
+                        ]
+                        .into_iter()
+                        .map(|(label, bytes)| {
+                            field_box(palette)
+                                .flex_1()
+                                .min_w_0()
+                                .rounded(px(12.))
+                                .child(quiet(label, palette).text_size(px(11.)))
+                                .child(
+                                    div()
+                                        .font_family(MONO_FONT)
+                                        .font_weight(FontWeight::BOLD)
+                                        .child(bytes),
+                                )
+                        }),
+                    ),
+                )
                 .when(!row.error.is_empty(), |el| {
                     el.child(
                         div()
@@ -2386,12 +2736,45 @@ impl Desktop {
                         .flex()
                         .flex_col()
                         .gap_2()
-                        .child(detail(
-                            "Time left",
-                            eta.unwrap_or_else(|| "—".into()),
-                            palette,
-                        ))
-                        .child(detail("Connected peers", row.peers.to_string(), palette))
+                        .child(
+                            div().flex().gap_2().children(
+                                [
+                                    ("Peers", format!("{} of {}", row.peers, row.known_peers)),
+                                    (
+                                        "Ratio",
+                                        if row.downloaded > 0 {
+                                            format!(
+                                                "{:.2}",
+                                                row.uploaded as f64 / row.downloaded as f64
+                                            )
+                                        } else {
+                                            "—".into()
+                                        },
+                                    ),
+                                ]
+                                .map(|(label, value)| {
+                                    field_box(palette)
+                                        .flex_1()
+                                        .min_w_0()
+                                        .rounded(px(12.))
+                                        .child(quiet(label, palette).text_size(px(11.)))
+                                        .child(
+                                            div()
+                                                .font_family(MONO_FONT)
+                                                .font_weight(FontWeight::BOLD)
+                                                .child(value),
+                                        )
+                                        .when(label == "Peers", |el| {
+                                            let label =
+                                                if row.seeds == 1 { "seed" } else { "seeds" };
+                                            el.child(quiet(
+                                                format!("{} {label}", row.seeds),
+                                                palette,
+                                            ))
+                                        })
+                                }),
+                            ),
+                        )
                         .child(
                             div()
                                 .flex()
@@ -2404,20 +2787,18 @@ impl Desktop {
                                     field_box(palette)
                                         .px_2()
                                         .border_color(palette.line)
-                                        .font_family(if cfg!(target_os = "macos") {
-                                            "Menlo"
-                                        } else {
-                                            "monospace"
-                                        })
+                                        .font_family(MONO_FONT)
                                         .text_size(px(11.))
+                                        .min_w_0()
+                                        .truncate()
                                         .child(row.destination.clone()),
                                 ),
                         ),
                 )
         };
         let actions = div()
-            .flex()
-            .flex_wrap()
+            .grid()
+            .grid_cols(2)
             .gap(px(6.))
             .mt_4()
             .child(
@@ -2440,6 +2821,25 @@ impl Desktop {
                     }),
                 ),
             )
+            .child(
+                button(
+                    "transfer-stop",
+                    icon_label("stop", "Stop", palette.quiet),
+                    palette,
+                    false,
+                )
+                .tooltip(make_tooltip("Stop and save progress", palette))
+                .on_click(cx.listener(move |view, _, _, cx| view.send(Command::Stop(id), cx))),
+            )
+            .child(
+                button(
+                    "transfer-folder",
+                    icon_label("folder-open", "Show folder", palette.quiet),
+                    palette,
+                    false,
+                )
+                .on_click(move |_, _, cx| cx.reveal_path(&destination)),
+            )
             .when(row.has_metadata, |el| {
                 el.child(
                     quiet_button(("delete", id as usize), "Delete Files…", palette)
@@ -2454,70 +2854,56 @@ impl Desktop {
                     ),
                 )
             });
-        let tab_palette = Palette {
-            hover: palette.rail.blend(Rgba {
-                a: 0.065,
-                ..palette.ink
-            }),
-            ..palette
-        };
+        let compact_tabs = panel_width < px(275.);
         let tabs = div()
             .flex()
-            .flex_wrap()
-            .gap(px(6.))
-            .pb(px(6.))
-            .border_b_1()
-            .border_color(palette.line)
+            .p(px(2.))
+            .rounded_full()
+            .bg(palette.paper)
             .children(
                 [
-                    (InspectorTab::Overview, "Overview"),
-                    (InspectorTab::Files, "Files"),
-                    (InspectorTab::Peers, "Peers"),
-                    (InspectorTab::Trackers, "Trackers"),
+                    (InspectorTab::Overview, "Overview", "list"),
+                    (InspectorTab::Files, "Files", "document"),
+                    (InspectorTab::Peers, "Peers", "global"),
+                    (InspectorTab::Trackers, "Trackers", "server"),
                 ]
-                .map(|(tab, label)| {
+                .map(|(tab, label, symbol)| {
                     let active = self.inspector_tab == tab;
-                    control(("inspector-tab", tab as usize), tab_palette)
-                        .relative()
-                        .px(px(10.))
-                        .h(px(28.))
-                        .when(palette.interactive, |el| {
-                            el.active(move |el| el.bg(palette.select))
-                        })
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(if active { palette.ink } else { palette.quiet })
-                        .child(label)
-                        .when(active, |el| {
-                            el.child(
-                                div()
-                                    .absolute()
-                                    .bottom(px(-7.))
-                                    .left(px(10.))
-                                    .right(px(10.))
-                                    .h(px(2.))
-                                    .rounded_full()
-                                    .bg(palette.accent),
-                            )
-                        })
-                        .on_click(cx.listener(move |view, _, _, cx| {
-                            view.inspector_tab = tab;
-                            view.inspector_scroll.set_offset(gpui::Point::default());
-                            view.inspector_item_limit = FILE_PAGE_SIZE;
-                            view.sync_inspector();
-                            cx.notify();
-                        }))
+                    let ink = if active { palette.paper } else { palette.quiet };
+                    control(
+                        ("inspector-tab", tab as usize),
+                        tab_palette(palette, active),
+                    )
+                    .flex_grow()
+                    .justify_center()
+                    .px(px(if compact_tabs { 2. } else { 5. }))
+                    .gap(px(if compact_tabs { 2. } else { 4. }))
+                    .h(px(30.))
+                    .text_size(px(if compact_tabs { 10. } else { 12. }))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(ink)
+                    .child(icon(symbol, ink, if compact_tabs { 10. } else { 13. }))
+                    .child(label)
+                    .when(active, |el| el.bg(palette.ink))
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.inspector_tab = tab;
+                        view.file_priority_open = None;
+                        view.inspector_scroll.set_offset(gpui::Point::default());
+                        view.inspector_item_limit = FILE_PAGE_SIZE;
+                        view.sync_inspector();
+                        cx.notify();
+                    }))
                 }),
             );
         let panel = div()
             .min_w_0()
             .child(tabs)
             .child(reveal(
-                div().mt_4().child(match self.inspector_tab {
+                div().mt_3().child(match self.inspector_tab {
                     InspectorTab::Overview => details(),
                     InspectorTab::Files => self.transfer_files(id, palette, cx),
-                    InspectorTab::Peers => self.transfer_peers(id, palette, cx),
-                    InspectorTab::Trackers => self.transfer_trackers(id, paused, palette, cx),
+                    InspectorTab::Peers => self.transfer_peers(id, panel_width, palette, cx),
+                    InspectorTab::Trackers => self.transfer_trackers(row, paused, palette, cx),
                 }),
                 ("inspector-tab-in", self.inspector_tab as usize),
                 palette.motion,
@@ -2544,13 +2930,13 @@ impl Desktop {
                     .child(div().flex_1().min_w_0().child(panel)),
             )
         } else {
-            pane.child(div().mb_5().child(title))
+            pane.child(div().mb_3().child(title))
                 .child(panel)
                 .child(actions)
         })
     }
 
-    fn transfer_peers(&self, id: i64, palette: Palette, cx: &Context<Self>) -> Div {
+    fn transfer_peers(&self, id: i64, width: Pixels, palette: Palette, cx: &Context<Self>) -> Div {
         let peers = match &self.live_details {
             Some(LiveDetails::Peers(peer_id, result)) if *peer_id == id => match result {
                 Ok(peers) if peers.is_empty() => return quiet("No peers connected.", palette),
@@ -2559,61 +2945,151 @@ impl Desktop {
             },
             _ => return quiet("Loading peers…", palette),
         };
+        let columns = width >= px(420.);
+        let rates = |download: String, upload: String| {
+            div()
+                .flex()
+                .justify_between()
+                .gap_2()
+                .font_family(MONO_FONT)
+                .text_size(px(11.))
+                .child(
+                    div()
+                        .text_right()
+                        .when(columns, |el| el.w(px(57.)))
+                        .child(download),
+                )
+                .child(
+                    div()
+                        .text_right()
+                        .when(columns, |el| el.w(px(57.)))
+                        .child(upload),
+                )
+        };
+        let cell = |text: String, fixed: bool| {
+            div()
+                .min_w_0()
+                .when(fixed, |el| el.w(px(54.)).flex_none())
+                .when(!fixed, |el| el.flex_1())
+                .font_family(MONO_FONT)
+                .text_size(px(10.))
+                .truncate()
+                .child(text)
+        };
         div()
             .flex()
             .flex_col()
             .gap_1()
             .child(
-                quiet(format!("{} connected", peers.len()), palette)
-                    .text_xs()
-                    .mb_1(),
+                quiet(
+                    format!(
+                        "{} connected · {} encrypted",
+                        peers.len(),
+                        peers
+                            .iter()
+                            .filter(|peer| matches!(peer.encryption.as_str(), "Encrypted" | "TLS"))
+                            .count()
+                    ),
+                    palette,
+                )
+                .text_xs(),
             )
+            .when(columns, |el| {
+                el.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .px_2()
+                        .gap_2()
+                        .text_color(palette.quiet)
+                        .child(cell("ADDRESS".into(), false))
+                        .child(cell("CLIENT".into(), false))
+                        .child(cell("FLAGS".into(), true))
+                        .child(cell("LINK".into(), false))
+                        .child(rates("DOWN".into(), "UP".into())),
+                )
+            })
             .children(peers.iter().take(self.inspector_item_limit).map(|peer| {
                 field_box(palette)
+                    .rounded(px(12.))
                     .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_weight(FontWeight::BOLD)
-                            .child(peer.endpoint.clone()),
-                    )
-                    .child(
-                        quiet(
-                            [
-                                &peer.transport[..],
-                                if peer.seed { "Seed" } else { "Peer" },
-                                &peer.client,
-                            ]
-                            .into_iter()
-                            .filter(|value| !value.is_empty())
-                            .collect::<Vec<_>>()
-                            .join(" · "),
-                            palette,
-                        )
-                        .text_xs()
-                        .w_full()
-                        .min_w_0()
-                        .line_clamp(2),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .justify_between()
+                    .px_2()
+                    .py_1()
+                    .when(columns, |el| {
+                        el.items_center()
                             .gap_2()
-                            .text_xs()
-                            .child(icon_label(
-                                "arrow-down",
-                                rate(peer.download_rate.into()),
-                                palette.ink,
+                            .child(cell(peer.endpoint.clone(), false))
+                            .child(cell(peer.client.clone(), false))
+                            .child(cell(
+                                format!(
+                                    "{}{}",
+                                    peer.transport,
+                                    if peer.seed { " · S" } else { "" }
+                                ),
+                                true,
                             ))
-                            .child(icon_label(
-                                "arrow-up",
-                                rate(peer.upload_rate.into()),
-                                palette.ink,
-                            )),
-                    )
+                    })
+                    .when(!columns, |el| el.flex_col().gap_1())
+                    .when(!columns, |el| {
+                        el.child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .font_family(MONO_FONT)
+                                        .text_xs()
+                                        .font_weight(FontWeight::BOLD)
+                                        .child(peer.endpoint.clone()),
+                                )
+                                .child(
+                                    quiet(
+                                        [
+                                            &peer.transport[..],
+                                            if peer.seed { "Seed" } else { "Peer" },
+                                            &peer.client,
+                                        ]
+                                        .into_iter()
+                                        .filter(|value| !value.is_empty())
+                                        .collect::<Vec<_>>()
+                                        .join(" · "),
+                                        palette,
+                                    )
+                                    .text_xs()
+                                    .w_full()
+                                    .min_w_0()
+                                    .line_clamp(2),
+                                ),
+                        )
+                    })
+                    .child({
+                        let link = if peer.progress_ppm >= 0 {
+                            format!(
+                                "{} · {:.0}%",
+                                peer.encryption,
+                                f64::from(peer.progress_ppm) / 10_000.
+                            )
+                        } else {
+                            peer.encryption.clone()
+                        };
+                        if columns {
+                            cell(link, false)
+                        } else {
+                            quiet(link, palette).text_xs()
+                        }
+                    })
+                    .child(rates(
+                        if columns {
+                            rate(peer.download_rate.into())
+                        } else {
+                            format!("↓ {}", rate(peer.download_rate.into()))
+                        },
+                        if columns {
+                            rate(peer.upload_rate.into())
+                        } else {
+                            format!("↑ {}", rate(peer.upload_rate.into()))
+                        },
+                    ))
             }))
             .when(peers.len() > self.inspector_item_limit, |el| {
                 el.child(
@@ -2629,96 +3105,149 @@ impl Desktop {
 
     fn transfer_trackers(
         &self,
-        id: i64,
+        row: &Transfer,
         paused: bool,
         palette: Palette,
         cx: &Context<Self>,
     ) -> Div {
-        let trackers = match &self.live_details {
-            Some(LiveDetails::Trackers(transfer_id, result)) if *transfer_id == id => {
+        let id = row.id;
+        let (trackers, dht) = match &self.live_details {
+            Some(LiveDetails::Trackers(transfer_id, result, dht)) if *transfer_id == id => {
                 match result {
-                    Ok(trackers) => trackers,
+                    Ok(trackers) => (trackers, dht.as_deref()),
                     Err(error) => return quiet(error.clone(), palette),
                 }
             }
             _ => return quiet("Loading trackers…", palette),
         };
+        let actions = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .mt_2()
+            .child(
+                button("add-tracker", "Add Tracker…", palette, false).on_click(
+                    cx.listener(move |view, _, window, cx| view.edit_tracker(id, None, window, cx)),
+                ),
+            )
+            .when(!paused && !trackers.is_empty(), |el| {
+                el.child(
+                    button(("reannounce", id as usize), "Reannounce", palette, false).on_click(
+                        cx.listener(move |view, _, _, cx| {
+                            view.send(Command::Reannounce(id), cx);
+                        }),
+                    ),
+                )
+            });
         div()
             .flex()
             .flex_col()
-            .gap_1()
+            .gap_2()
+            .when_some(crate::stall_reason(row, trackers), |el, reason| {
+                el.child(
+                    div()
+                        .rounded(px(14.))
+                        .bg(palette.tile_colors[0].0)
+                        .p_3()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::BOLD)
+                                .child("Why it’s stalled"),
+                        )
+                        .child(quiet(reason, palette)),
+                )
+            })
             .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .mb_1()
-                    .child(
-                        quiet(
-                            if trackers.is_empty() {
-                                "No trackers configured".into()
-                            } else {
-                                format!("{} configured", trackers.len())
-                            },
-                            palette,
-                        )
-                        .text_xs(),
-                    )
-                    .child(
-                        button("add-tracker", "Add Tracker…", palette, false).on_click(
-                            cx.listener(move |view, _, window, cx| {
-                                view.edit_tracker(id, None, window, cx)
-                            }),
-                        ),
-                    )
-                    .when(!paused && !trackers.is_empty(), |el| {
-                        el.child(
-                            button(("reannounce", id as usize), "Reannounce", palette, false)
-                                .on_click(cx.listener(move |view, _, _, cx| {
-                                    view.send(Command::Reannounce(id), cx);
-                                })),
-                        )
-                    }),
+                quiet(
+                    if trackers.is_empty() {
+                        "No trackers configured".into()
+                    } else {
+                        format!("{} configured", trackers.len())
+                    },
+                    palette,
+                )
+                .text_xs(),
             )
-            .children(
-                trackers
-                    .iter()
-                    .take(self.inspector_item_limit)
-                    .enumerate()
-                    .map(|(i, tracker)| {
-                        field_box(palette)
-                            .min_w_0()
-                            .child(
+            .when_some(dht, |el, status| {
+                el.child(field_box(palette).rounded(px(12.)).child(detail(
+                    "DHT",
+                    status.to_owned(),
+                    palette,
+                )))
+            })
+            .when(!trackers.is_empty(), |el| {
+                el.child(
+                    field_box(palette).rounded(px(14.)).p_1().children(
+                        trackers
+                            .iter()
+                            .take(self.inspector_item_limit)
+                            .enumerate()
+                            .map(|(i, tracker)| {
                                 div()
-                                    .id(("tracker-url", i))
-                                    .w_full()
-                                    .text_xs()
-                                    .font_weight(FontWeight::BOLD)
-                                    .line_clamp(2)
-                                    .tooltip(make_tooltip(tracker.url.clone(), palette))
-                                    .child(tracker.url.clone()),
-                            )
-                            .child(
-                                quiet(
-                                    format!("Tier {} · {}", tracker.tier, tracker.status),
-                                    palette,
-                                )
-                                .text_xs(),
-                            )
-                            .when(!tracker.error.is_empty(), |el| {
-                                el.child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(palette.danger)
-                                        .line_clamp(2)
-                                        .child(tracker.error.clone()),
-                                )
-                            })
-                            .child(self.tracker_actions(id, i, tracker, palette, cx))
-                    }),
-            )
+                                    .px_2()
+                                    .py_2()
+                                    .when(i > 0, |el| el.border_t_1().border_color(palette.line))
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .id(("tracker-url", i))
+                                            .w_full()
+                                            .font_family(MONO_FONT)
+                                            .text_xs()
+                                            .font_weight(FontWeight::BOLD)
+                                            .line_clamp(2)
+                                            .tooltip(make_tooltip(tracker.url.clone(), palette))
+                                            .child(tracker.url.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_wrap()
+                                            .items_center()
+                                            .gap_2()
+                                            .child(quiet(format!("Tier {}", tracker.tier), palette))
+                                            .child(
+                                                div()
+                                                    .rounded_full()
+                                                    .px_2()
+                                                    .bg(palette.rail)
+                                                    .text_xs()
+                                                    .text_color(if tracker.error.is_empty() {
+                                                        palette.quiet
+                                                    } else {
+                                                        palette.danger
+                                                    })
+                                                    .child(tracker.status.clone()),
+                                            ),
+                                    )
+                                    .when(tracker.next_announce_secs >= 0, |el| {
+                                        el.child(
+                                            quiet(
+                                                format!(
+                                                    "Next announce in {}",
+                                                    eta_time(tracker.next_announce_secs as u64)
+                                                ),
+                                                palette,
+                                            )
+                                            .text_xs(),
+                                        )
+                                    })
+                                    .when(!tracker.error.is_empty(), |el| {
+                                        el.child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(palette.danger)
+                                                .line_clamp(2)
+                                                .child(tracker.error.clone()),
+                                        )
+                                    })
+                                    .child(self.tracker_actions(id, i, tracker, palette, cx))
+                            }),
+                    ),
+                )
+            })
             .when(trackers.len() > self.inspector_item_limit, |el| {
                 el.child(
                     button("more-trackers", "Show more trackers", palette, false).on_click(
@@ -2729,6 +3258,7 @@ impl Desktop {
                     ),
                 )
             })
+            .child(actions)
     }
 
     fn transfer_files(&self, id: i64, palette: Palette, cx: &Context<Self>) -> Div {
@@ -2743,36 +3273,79 @@ impl Desktop {
             .gap_1()
             .children(files.iter().take(self.inspector_item_limit).map(|file| {
                 let index = file.index;
+                let priorities = [(0, "Skip"), (1, "Low"), (4, "Normal"), (7, "High")];
+                let priority = priorities
+                    .iter()
+                    .find(|(value, _)| *value == file.priority)
+                    .map_or_else(
+                        || file.priority.to_string(),
+                        |(_, label)| (*label).to_string(),
+                    );
+                let open = self.file_priority_open == Some((id, index));
                 field_box(palette)
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(div().text_sm().child(file.path.clone()))
-                    .child(quiet(
-                        format!(
-                            "{} · {}",
-                            quantity(file.size),
-                            if file.selected { "Selected" } else { "Skipped" }
-                        ),
-                        palette,
-                    ))
-                    .child(div().flex().flex_wrap().gap_1().children(
-                        [(0, "Skip"), (1, "Low"), (4, "Normal"), (7, "High")].map(
-                            |(priority, label)| {
-                                choice(
-                                    (label, index as usize),
-                                    label,
-                                    file.priority == priority,
+                    .rounded(px(12.))
+                    .py_1()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(div().text_xs().line_clamp(2).child(file.path.clone()))
+                                    .child(
+                                        quiet(quantity(file.size), palette).font_family(MONO_FONT),
+                                    ),
+                            )
+                            .child(
+                                button(
+                                    ("file-priority", index as usize),
+                                    icon_label("alt-arrow-down", priority, palette.quiet),
                                     palette,
+                                    false,
                                 )
+                                .flex_none()
+                                .px_2()
+                                .py_1()
                                 .on_click(cx.listener(
                                     move |view, _, _, cx| {
-                                        view.send(Command::FilePriority(id, index, priority), cx)
+                                        view.file_priority_open =
+                                            if open { None } else { Some((id, index)) };
+                                        cx.notify();
                                     },
-                                ))
-                            },
-                        ),
-                    ))
+                                )),
+                            ),
+                    )
+                    .when(open, |el| {
+                        el.child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap_1()
+                                .pt_1()
+                                .children(priorities.map(|(priority, label)| {
+                                    choice(
+                                        (label, index as usize),
+                                        label,
+                                        file.priority == priority,
+                                        palette,
+                                    )
+                                    .px_2()
+                                    .on_click(cx.listener(
+                                        move |view, _, window, cx| {
+                                            view.file_priority_open = None;
+                                            view.send(
+                                                Command::FilePriority(id, index, priority),
+                                                cx,
+                                            );
+                                            window.focus(&view.rows_focus);
+                                        },
+                                    ))
+                                })),
+                        )
+                    })
             }))
             .when(files.len() > self.inspector_item_limit, |el| {
                 el.child(
@@ -2786,14 +3359,21 @@ impl Desktop {
             })
     }
 
-    fn footer(&self, visible: usize, palette: Palette, cx: &Context<Self>) -> Div {
+    fn footer(
+        &self,
+        rows: &[&Transfer],
+        width: Pixels,
+        palette: Palette,
+        cx: &Context<Self>,
+    ) -> Div {
         let rates = [
-            ("arrow-down", "Download", palette.accent),
+            ("arrow-down", "Download", palette.download),
             ("arrow-up", "Upload", palette.seed),
         ]
         .into_iter()
         .zip(traffic_rates(&self.transfers));
-        let count = if visible == self.transfers.len() {
+        let visible = rows.len();
+        let mut count = if visible == self.transfers.len() {
             format!(
                 "{visible} {}",
                 if visible == 1 {
@@ -2805,39 +3385,79 @@ impl Desktop {
         } else {
             format!("{visible} of {} transfers", self.transfers.len())
         };
+        if self.selecting {
+            let selected = rows
+                .iter()
+                .filter(|row| self.bulk_selection.contains(&row.id))
+                .count();
+            count.push_str(&format!(" · {selected} selected"));
+        }
         let toggle = control("traffic-toggle", palette)
             .rounded_none()
             .flex_wrap()
             .justify_between()
-            .gap_x_4()
+            .gap_x_3()
             .gap_y_1()
-            .min_h(px(38.))
-            .px_4()
+            .min_h(px(36.))
+            .px_3()
             .py(px(7.))
-            .bg(palette.chrome)
+            .bg(if self.traffic_open {
+                palette.rail
+            } else {
+                palette.paper
+            })
             .text_color(palette.quiet)
             .text_size(px(11.))
-            .child(count)
+            .child(div().font_family(MONO_FONT).child(count))
             .child(
                 div()
                     .flex()
                     .flex_wrap()
                     .items_center()
-                    .gap_4()
-                    .children(rates.clone().map(|((arrow, label, color), bytes)| {
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .child(icon(arrow, color, 13.))
-                            .child(label)
-                            .child(
-                                div()
-                                    .text_color(palette.ink)
-                                    .font_weight(FontWeight::BOLD)
-                                    .child(rate(bytes)),
-                            )
-                    }))
+                    .gap_3()
+                    .when(self.traffic_open, |el| {
+                        el.child(
+                            quiet("LAST 60 SECONDS · WHOLE LIBRARY", palette)
+                                .font_family(MONO_FONT)
+                                .text_size(px(10.)),
+                        )
+                    })
+                    .when(!self.traffic_open && width >= px(640.), |el| {
+                        el.child(
+                            div().relative().w(px(120.)).h(px(19.)).children(
+                                self.traffic_history
+                                    .iter()
+                                    .zip([palette.download, palette.seed])
+                                    .map(|(history, color)| {
+                                        div().absolute().inset_0().child(
+                                            rate_plot(
+                                                history.iter().copied().collect(),
+                                                color,
+                                                palette,
+                                            )
+                                            .h(px(19.))
+                                            .border_b_0(),
+                                        )
+                                    }),
+                            ),
+                        )
+                    })
+                    .when(!self.traffic_open, |el| {
+                        el.children(rates.clone().map(|((arrow, _, color), bytes)| {
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .child(icon(arrow, color, 13.))
+                                .child(
+                                    div()
+                                        .font_family(MONO_FONT)
+                                        .text_color(color)
+                                        .font_weight(FontWeight::BOLD)
+                                        .child(rate(bytes)),
+                                )
+                        }))
+                    })
                     .child(
                         icon("alt-arrow-down", palette.quiet, 13.).with_transformation(
                             gpui::Transformation::scale(size(
@@ -2848,85 +3468,77 @@ impl Desktop {
                     ),
             )
             .when(palette.interactive, |el| {
-                el.when(!self.traffic_open, |el| {
-                    el.tooltip(make_tooltip("Show transfer activity", palette))
-                })
-                .on_click(cx.listener(|view, _, _, cx| {
-                    view.traffic_open = !view.traffic_open;
-                    cx.notify();
-                }))
+                el.tooltip(make_tooltip("Transfer activity", palette))
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.traffic_open = !view.traffic_open;
+                        cx.notify();
+                    }))
             });
         div()
             .flex_none()
-            .border_t_1()
-            .border_color(palette.line)
+            .child(toggle)
             .when(self.traffic_open, |el| {
                 el.child(
                     div()
-                        .bg(palette.chrome)
-                        .shadow(vec![gpui::BoxShadow {
-                            color: rgba(0x1a110e40).into(),
-                            offset: point(px(0.), px(-4.)),
-                            blur_radius: px(13.),
-                            spread_radius: px(0.),
-                        }])
-                        .px_4()
+                        .bg(palette.rail)
+                        .px_3()
                         .py_2()
-                        .border_b_1()
-                        .border_color(palette.line)
                         .child(
                             div()
                                 .flex()
-                                .items_center()
-                                .justify_between()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child("Transfer activity"),
-                                )
-                                .child(quiet("All transfers · Last minute", palette).text_xs()),
+                                .gap_4()
+                                .children(rates.zip(&self.traffic_history).map(
+                                    |(((arrow, label, color), current), history)| {
+                                        let peak = history.iter().copied().fold(current, i64::max);
+                                        div()
+                                            .flex()
+                                            .gap_3()
+                                            .items_end()
+                                            .when(width < px(640.), |el| el.flex_col().gap_1())
+                                            .flex_1()
+                                            .min_w_0()
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .flex_col()
+                                                    .flex_none()
+                                                    .gap_1()
+                                                    .justify_between()
+                                                    .gap_x_2()
+                                                    .child(
+                                                        icon_label(arrow, label, color).text_xs(),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .font_family(MONO_FONT)
+                                                            .text_size(px(if width >= px(640.) {
+                                                                22.
+                                                            } else {
+                                                                15.
+                                                            }))
+                                                            .font_weight(FontWeight::BOLD)
+                                                            .child(rate(current)),
+                                                    )
+                                                    .child(
+                                                        quiet(
+                                                            format!("Peak {}", rate(peak)),
+                                                            palette,
+                                                        )
+                                                        .font_family(MONO_FONT)
+                                                        .text_xs(),
+                                                    ),
+                                            )
+                                            .child(div().flex_1().min_w_0().child(traffic_plot(
+                                                history.clone(),
+                                                color,
+                                                palette,
+                                            )))
+                                    },
+                                )),
                         )
-                        .child(div().flex().gap_3().mt_2().children(
-                            rates.zip(&self.traffic_history).map(
-                                |(((arrow, label, color), current), history)| {
-                                    let peak = history.iter().copied().fold(current, i64::max);
-                                    field_box(palette)
-                                        .flex_1()
-                                        .min_w_0()
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .flex_wrap()
-                                                .items_center()
-                                                .justify_between()
-                                                .gap_x_2()
-                                                .child(icon_label(arrow, label, color).text_xs())
-                                                .child(
-                                                    div()
-                                                        .text_xs()
-                                                        .font_weight(FontWeight::BOLD)
-                                                        .child(rate(current)),
-                                                ),
-                                        )
-                                        .child(
-                                            quiet(format!("Peak {}", rate(peak)), palette)
-                                                .text_xs(),
-                                        )
-                                        .child(rate_plot(
-                                            history.iter().copied().collect(),
-                                            color,
-                                            palette,
-                                        ))
-                                },
-                            ),
-                        ))
-                        .child(rate_axis(palette))
                         .map(|chart| reveal(chart, "traffic-in", palette.motion)),
                 )
             })
-            .child(toggle)
     }
 
     fn add_dialog(
@@ -2947,25 +3559,25 @@ impl Desktop {
             .p(px(3.))
             .rounded_full()
             .bg(palette.field)
-            .border_1()
-            .border_color(palette.outline)
             .children(
                 [
-                    (AddMode::Magnet, "Magnet link"),
-                    (AddMode::File, "Torrent file"),
+                    (AddMode::Magnet, "Magnet link", "magnet"),
+                    (AddMode::File, "Torrent file", "folder-open"),
                 ]
                 .into_iter()
                 .enumerate()
-                .map(|(i, (mode, label))| {
-                    control(("add-mode", i), controls)
+                .map(|(i, (mode, label, symbol))| {
+                    let active = mode == draft.mode;
+                    let ink = if active { palette.paper } else { palette.quiet };
+                    control(("add-mode", i), tab_palette(controls, active))
                         .px(px(10.))
                         .py_1()
+                        .gap_1()
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .when(mode == draft.mode, |el| {
-                            el.bg(palette.paper).border_color(palette.line)
-                        })
-                        .when(mode != draft.mode, |el| el.text_color(palette.quiet))
+                        .text_color(ink)
+                        .when(active, |el| el.bg(palette.ink))
+                        .child(icon(symbol, ink, 13.))
                         .child(label)
                         .on_click(
                             cx.listener(move |view, _, window, cx| view.set_mode(mode, window, cx)),
@@ -2988,14 +3600,7 @@ impl Desktop {
                                 .font_weight(FontWeight::BOLD)
                                 .child("Magnet link"),
                         )
-                        .child(self.input("magnet-frame", &self.magnet, palette, busy, window, cx))
-                        .child(
-                            quiet(
-                                "You can also drop a .torrent file into this window.",
-                                palette,
-                            )
-                            .text_size(px(11.)),
-                        ),
+                        .child(self.input("magnet-frame", &self.magnet, palette, busy, window, cx)),
                 )
                 .when(draft.files.is_empty(), |el| {
                     el.child(
@@ -3027,18 +3632,17 @@ impl Desktop {
                                                         .justify_center()
                                                         .size(px(15.))
                                                         .rounded_full()
-                                                        .border_1()
-                                                        .border_color(if active {
+                                                        .bg(if active {
                                                             palette.accent
                                                         } else {
-                                                            palette.outline
+                                                            palette.unticked()
                                                         })
                                                         .when(active, |el| {
                                                             el.child(
                                                                 div()
                                                                     .size(px(7.))
                                                                     .rounded_full()
-                                                                    .bg(palette.accent),
+                                                                    .bg(palette.on_accent),
                                                             )
                                                         }),
                                                 )
@@ -3089,15 +3693,12 @@ impl Desktop {
                 .px_4()
                 .py_2()
                 .rounded(px(CARD_RADIUS))
-                .when(has_file, |el| el.rounded_full())
                 .bg(palette.field)
-                .border_1()
-                .border_color(palette.outline)
                 .when(!has_file, |el| el.flex_col().py(px(15.)).text_center())
                 .when(!busy, |el| el.on_drop(cx.listener(Self::dropped)))
                 .drag_over::<ExternalPaths>(move |style, paths, _, _| {
                     if !busy && paths.paths().iter().any(|path| is_torrent(path)) {
-                        style.border_color(palette.accent).bg(palette.select)
+                        style.bg(palette.select)
                     } else {
                         style
                     }
@@ -3112,18 +3713,19 @@ impl Desktop {
                             .size(px(32.))
                             .rounded_full()
                             .bg(palette.select)
-                            .text_color(palette.accent)
-                            .child(icon("arrow-down", palette.accent, 17.)),
+                            .text_color(palette.accent_ink)
+                            .child(icon("arrow-down", palette.accent_ink, 17.)),
                     )
                 })
                 .child(
                     div()
                         .when(has_file, |el| el.flex_1())
+                        .when(!has_file, |el| el.w_full())
                         .min_w_0()
                         .child(
                             div()
                                 .text_sm()
-                                .truncate()
+                                .when(has_file, |el| el.truncate())
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(filename),
                         )
@@ -3153,21 +3755,27 @@ impl Desktop {
             .iter()
             .filter(|file| !draft.skipped.contains(&file.index))
             .fold(0_i64, |total, file| total.saturating_add(file.size));
-        let submit_label = if busy {
-            "Adding…"
+        let selected_files = draft.files.len() - draft.skipped.len();
+        let submit_label: String = if busy {
+            "Adding…".into()
+        } else if selected_files > 0 {
+            format!(
+                "Add {selected_files} {}",
+                if selected_files == 1 { "file" } else { "files" }
+            )
         } else if draft.mode == AddMode::Magnet
             && !draft.start_immediately
             && draft.files.is_empty()
         {
             if draft.previewing {
-                "Fetching metadata…"
+                "Fetching metadata…".into()
             } else {
-                "Get File List"
+                "Get File List".into()
             }
         } else if draft.mode == AddMode::Magnet && draft.start_immediately && !draft.start_paused {
-            "Start Download"
+            "Start Download".into()
         } else {
-            "Add Torrent"
+            "Add Torrent".into()
         };
         let can_submit = !busy
             && !draft.previewing
@@ -3177,37 +3785,23 @@ impl Desktop {
         } else {
             23.
         });
-        let body = div()
-            .id("add-form")
-            .min_h_0()
-            .overflow_y_scroll()
+        let reviewing = !draft.files.is_empty();
+        let invalid_destination = draft.error.is_some() && self.entered_destination(cx).is_none();
+        let side_by_side = reviewing && window.viewport_size().width >= px(780.);
+        let destination = div()
+            .id("add-destination")
+            .track_focus(&self.add_destination_focus)
             .flex()
             .flex_col()
-            .gap(px(14.))
-            .px(inset)
-            .pb_3()
-            .child(div().flex().child(modes))
-            .child(source)
-            .when(draft.previewing && draft.mode == AddMode::Magnet, |el| {
-                el.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(motion::pending(
-                            palette.accent,
-                            palette.motion && window.is_window_active(),
-                        ))
-                        .child(quiet("Contacting peers for the file list…", palette)),
-                )
-            })
-            .when(!draft.files.is_empty(), |el| {
-                el.child(reveal(
-                    self.review_files(draft, controls, window, cx),
-                    "file-review-in",
-                    palette.motion,
-                ))
-            })
+            .gap_3()
+            .min_w_0()
+            .when(side_by_side, |el| el.w(px(300.)).flex_none())
+            .when_some(
+                draft
+                    .reviewed
+                    .and_then(|index| draft.files.iter().find(|file| file.index == index)),
+                |el, file| el.child(self.review_destination(file, palette, cx)),
+            )
             .child(
                 div()
                     .flex()
@@ -3217,7 +3811,7 @@ impl Desktop {
                         div()
                             .text_sm()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("Save to"),
+                            .child("Destination folder"),
                     )
                     .child(
                         div()
@@ -3234,10 +3828,11 @@ impl Desktop {
                                     cx,
                                 )
                                 .flex_1()
-                                .min_w_0(),
+                                .min_w_0()
+                                .when(invalid_destination, |el| el.bg(palette.tile_colors[0].0)),
                             )
                             .child(
-                                button("pick-folder", "Choose Folder…", controls, false)
+                                button("pick-folder", "Browse…", controls, false)
                                     .flex_none()
                                     .py_1p5()
                                     .on_click(cx.listener(|view, _, window, cx| {
@@ -3246,28 +3841,115 @@ impl Desktop {
                             ),
                     ),
             )
+            .when_some(draft.space.result.as_ref(), |el, space| {
+                let selected = if reviewing { format!("{} selected", quantity(picked_bytes)) } else { "Download size unknown".into() };
+                let (available, insufficient) = match space {
+                    Ok(bytes) => (
+                        quantity(i64::try_from(*bytes).unwrap_or(i64::MAX)),
+                        reviewing && (picked_bytes.max(0) as u64) > *bytes,
+                    ),
+                    Err(_) => ("Unavailable".into(), false),
+                };
+                el.child(
+                    field_box(palette).flex().flex_col().gap_1()
+                        .child(quiet(format!("{selected} · {available} available"), palette))
+                        .when(insufficient, |el| el.child(
+                            quiet("This selection may exceed the available space. Existing files can reduce what’s needed.", palette)
+                                .text_color(palette.danger),
+                        )),
+                )
+            })
             .when_some(draft.error.as_ref(), |el, error| {
                 el.child(
                     field_box(palette)
-                        .border_color(palette.danger)
+                        .bg(Rgba {
+                            a: 0.14,
+                            ..palette.danger
+                        })
                         .text_sm()
                         .text_color(palette.danger)
                         .child(error.clone()),
                 )
             })
             .child(
-                checkbox("start-paused", "Start paused", draft.start_paused, controls)
-                    .mr_auto()
-                    .px_0()
-                    .text_xs()
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        if let Some(draft) = &mut view.draft
-                            && !draft.submitting
-                        {
-                            draft.start_paused = !draft.start_paused;
-                            cx.notify();
-                        }
-                    })),
+                settings::settings_switch(
+                    "start-paused",
+                    "Start paused",
+                    draft.start_paused,
+                    controls,
+                )
+                .bg(palette.rail)
+                .text_xs()
+                .on_click(cx.listener(|view, _, _, cx| {
+                    if let Some(draft) = &mut view.draft
+                        && !draft.submitting
+                    {
+                        draft.start_paused = !draft.start_paused;
+                        cx.notify();
+                    }
+                })),
+            );
+        let body = div()
+            .id("add-form")
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.add_scroll)
+            .flex()
+            .flex_col()
+            .gap_4()
+            .px(inset)
+            .pb_4()
+            .child(
+                div()
+                    .id("add-source")
+                    .track_focus(&self.add_source_focus)
+                    .child(source),
+            )
+            .when(draft.previewing && draft.mode == AddMode::Magnet, |el| {
+                el.child(
+                    div()
+                        .rounded(px(14.))
+                        .bg(palette.rail)
+                        .p_3()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(motion::pending(
+                                    palette.blue,
+                                    palette.motion && window.is_window_active(),
+                                ))
+                                .child(div().text_color(palette.blue).text_sm().child(format!(
+                                    "Getting the file list… {}s elapsed",
+                                    draft.preview_started.elapsed().as_secs()
+                                ))),
+                        )
+                        .child(quiet(
+                            "Only metadata is fetched. Files are downloaded after you confirm.",
+                            palette,
+                        )),
+                )
+            })
+            .child(
+                div()
+                    .flex()
+                    .gap_4()
+                    .when(side_by_side, |el| el.items_start())
+                    .when(!side_by_side, |el| el.flex_col())
+                    .when(reviewing, |el| {
+                        el.child(reveal(
+                            self.review_files(draft, controls, window, cx)
+                                .id("add-review")
+                                .track_focus(&self.add_review_focus),
+                            "file-review-in",
+                            palette.motion,
+                        ))
+                    })
+                    .child(destination),
             );
 
         div()
@@ -3286,12 +3968,10 @@ impl Desktop {
                     .id("add-dialog")
                     .flex()
                     .flex_col()
-                    .w(px(568.))
+                    .w(px(if reviewing { 900. } else { 700. }))
                     .max_w_full()
                     .max_h_full()
-                    .rounded(px(28.))
-                    .border_1()
-                    .border_color(palette.outline)
+                    .rounded(px(CARD_RADIUS))
                     .bg(palette.paper)
                     .shadow_lg()
                     .overflow_hidden()
@@ -3301,10 +3981,20 @@ impl Desktop {
                             .flex_none()
                             .items_center()
                             .justify_between()
+                            .gap_1()
                             .px(inset)
                             .pt(inset)
                             .pb(px(17.))
-                            .child(self.heading("Add Torrent", 28.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap_2()
+                                    .min_w_0()
+                                    .child(self.heading("Add Torrent", 23.))
+                                    .child(modes),
+                            )
                             .child(
                                 nav_icon("close-add", "close", "Close Add Torrent", controls)
                                     .size(px(30.))
@@ -3331,13 +4021,22 @@ impl Desktop {
                             .gap_2()
                             .px(inset)
                             .py_3()
-                            .border_t_1()
-                            .border_color(palette.line)
-                            .child(div().flex_1().when(!draft.files.is_empty(), |el| {
-                                el.child(quiet(
-                                    format!("{} to download", quantity(picked_bytes)),
-                                    palette,
-                                ))
+                            .bg(palette.rail)
+                            .rounded_bl(px(CARD_RADIUS))
+                            .rounded_br(px(CARD_RADIUS))
+                            .child(div().flex_1().when(reviewing, |el| {
+                                el.child(
+                                    quiet(
+                                        format!(
+                                            "{} of {} files · {}",
+                                            draft.files.len() - draft.skipped.len(),
+                                            draft.files.len(),
+                                            quantity(picked_bytes)
+                                        ),
+                                        palette,
+                                    )
+                                    .font_family(MONO_FONT),
+                                )
                             }))
                             .child(quiet_button("cancel-add", "Cancel", controls).on_click(
                                 cx.listener(|view, _, window, cx| {
@@ -3346,6 +4045,32 @@ impl Desktop {
                                     }
                                 }),
                             ))
+                            .when(
+                                !reviewing
+                                    && !busy
+                                    && draft.mode == AddMode::Magnet
+                                    && !draft.start_immediately
+                                    && !draft.previewing
+                                    && self.magnet.read(cx).text.trim().starts_with("magnet:?"),
+                                |el| {
+                                    el.child(
+                                        quiet_button(
+                                            "add-start-immediately",
+                                            "Start immediately",
+                                            controls,
+                                        )
+                                        .on_click(
+                                            cx.listener(|view, _, _, cx| {
+                                                view.reset_preview();
+                                                if let Some(draft) = &mut view.draft {
+                                                    draft.start_immediately = true;
+                                                }
+                                                view.submit(cx);
+                                            }),
+                                        ),
+                                    )
+                                },
+                            )
                             .child(
                                 button(
                                     "submit-add",
@@ -3371,28 +4096,21 @@ impl Desktop {
         window: &Window,
         cx: &Context<Self>,
     ) -> Div {
-        let reviewed = draft
-            .files
-            .iter()
-            .find(|file| Some(file.index) == draft.reviewed);
-        let destination = self.entered_destination(cx);
         let search = self.file_search.read(cx).text.trim().to_lowercase();
-        let mut matches = draft
-            .files
-            .iter()
-            .filter(|file| search.is_empty() || file.path.to_lowercase().contains(&search));
-        let entries: Vec<_> = matches.by_ref().take(draft.file_limit).collect();
-        let has_more = matches.next().is_some();
+        let entries = review_tree(
+            &draft.files,
+            &draft.collapsed_folders,
+            &search,
+            draft.file_limit + 1,
+        );
+        let has_more = entries.len() > draft.file_limit;
 
         div()
+            .flex_1()
+            .min_w_0()
             .flex()
             .flex_col()
             .gap_2()
-            .p_2p5()
-            .rounded(px(CARD_RADIUS))
-            .border_1()
-            .border_color(palette.line)
-            .bg(palette.rail)
             .child(
                 div()
                     .flex()
@@ -3405,20 +4123,38 @@ impl Desktop {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child("Files to download"),
                     )
-                    .child(quiet(
-                        format!(
-                            "{} of {} selected",
-                            draft.files.len() - draft.skipped.len(),
-                            draft.files.len()
-                        ),
-                        palette,
-                    )),
+                    .child(
+                        quiet(
+                            format!(
+                                "{} of {} selected",
+                                draft.files.len() - draft.skipped.len(),
+                                draft.files.len()
+                            ),
+                            palette,
+                        )
+                        .font_family(MONO_FONT),
+                    ),
             )
             .child(
                 div()
                     .flex()
                     .flex_wrap()
+                    .items_center()
                     .gap_2()
+                    .when(draft.files.len() > 12, |el| {
+                        el.child(
+                            self.input(
+                                "file-search-frame",
+                                &self.file_search,
+                                palette,
+                                draft.submitting,
+                                window,
+                                cx,
+                            )
+                            .min_w(px(128.))
+                            .flex_1(),
+                        )
+                    })
                     .child(
                         button("select-all-files", "Select all", palette, false)
                             .py_1()
@@ -3432,7 +4168,7 @@ impl Desktop {
                             })),
                     )
                     .child(
-                        button("clear-files", "Clear selection", palette, false)
+                        button("clear-files", "Clear", palette, false)
                             .py_1()
                             .on_click(cx.listener(|view, _, _, cx| {
                                 if let Some(draft) = &mut view.draft
@@ -3445,33 +4181,34 @@ impl Desktop {
                             })),
                     ),
             )
-            .when(draft.files.len() > 12, |el| {
-                el.child(self.input(
-                    "file-search-frame",
-                    &self.file_search,
-                    palette,
-                    draft.submitting,
-                    window,
-                    cx,
-                ))
-            })
             .child(
                 div()
                     .id("review-list")
-                    .max_h(px(144.))
+                    .max_h((window.viewport_size().height * 0.42).min(px(310.)))
                     .overflow_y_scroll()
                     .track_scroll(&self.file_scroll)
-                    .rounded(px(18.))
-                    .bg(palette.paper)
-                    .border_1()
-                    .border_color(palette.line)
+                    .rounded(px(12.))
+                    .bg(palette.rail)
                     .when(entries.is_empty(), |el| {
                         el.child(quiet("No matching files.", palette).p_2())
                     })
                     .children(
                         entries
-                            .iter()
-                            .map(|file| self.review_row(file, draft, palette, cx)),
+                            .into_iter()
+                            .take(draft.file_limit)
+                            .map(|entry| match entry {
+                                ReviewEntry::Folder(path, depth) => self.review_folder(
+                                    path,
+                                    depth,
+                                    draft,
+                                    search.is_empty(),
+                                    palette,
+                                    cx,
+                                ),
+                                ReviewEntry::File(file, depth) => {
+                                    self.review_row(file, depth, draft, palette, cx)
+                                }
+                            }),
                     )
                     .when(has_more, |el| {
                         el.child(
@@ -3488,82 +4225,113 @@ impl Desktop {
                         )
                     }),
             )
-            .when_some(reviewed, |el, file| {
-                let (name, _) = file_parts(&file.path);
-                let full_path = destination
-                    .as_ref()
-                    .map(|folder| folder.join(&file.path).display().to_string());
-                el.child(
-                    field_box(palette)
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .justify_between()
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .text_sm()
-                                        .truncate()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child(name.to_owned()),
-                                )
-                                .child(
-                                    quiet(
-                                        format!(
-                                            "{} · {}",
-                                            quantity(file.size),
-                                            if draft.skipped.contains(&file.index) {
-                                                "Skipped"
-                                            } else {
-                                                "Selected"
-                                            }
-                                        ),
-                                        palette,
-                                    )
-                                    .flex_none(),
-                                ),
-                        )
-                        .when_some(full_path, |el, path| {
-                            el.child(
-                                div()
-                                    .id("review-path")
-                                    .text_xs()
-                                    .line_clamp(2)
-                                    .tooltip(make_tooltip(path.clone(), palette))
-                                    .child(path),
-                            )
-                        })
-                        .when(destination.is_none(), |el| {
-                            el.child(quiet("Choose a folder to see the full save path.", palette))
-                        }),
+    }
+
+    fn review_folder(
+        &self,
+        path: &Path,
+        depth: usize,
+        draft: &Draft,
+        can_toggle: bool,
+        palette: Palette,
+        cx: &Context<Self>,
+    ) -> Div {
+        let collapsed = can_toggle && draft.collapsed_folders.contains(path);
+        let label = path
+            .file_name()
+            .unwrap_or(path.as_os_str())
+            .to_string_lossy()
+            .into_owned();
+        let path = path.to_owned();
+        let interaction = Palette {
+            interactive: palette.interactive && can_toggle && !draft.submitting,
+            ..palette
+        };
+        div().pl(review_indent(depth)).child(
+            control(
+                gpui::SharedString::from(format!("review-folder:{}", path.display())),
+                interaction,
+            )
+            .h(px(31.))
+            .px_2()
+            .gap_2()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_sm()
+            .text_color(palette.quiet)
+            .child(div().w(px(14.)).child(if collapsed { "▸" } else { "▾" }))
+            .child(div().min_w_0().truncate().child(label))
+            .when(interaction.interactive, |el| {
+                el.tooltip(make_tooltip(path.display().to_string(), palette))
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        if let Some(draft) = &mut view.draft
+                            && !draft.submitting
+                        {
+                            if !draft.collapsed_folders.remove(&path) {
+                                draft.collapsed_folders.insert(path.clone());
+                            }
+                            cx.notify();
+                        }
+                    }))
+            }),
+        )
+    }
+
+    fn review_destination(&self, file: &TorrentFile, palette: Palette, cx: &Context<Self>) -> Div {
+        let preview = if let Some(folder) = self.entered_destination(cx) {
+            let (name, subfolder) = file_parts(&file.path);
+            let folder = folder.join(subfolder.unwrap_or_default());
+            field_box(palette)
+                .id("review-path")
+                .tooltip(make_tooltip(
+                    folder.join(name).display().to_string(),
+                    palette,
+                ))
+                .child(
+                    div()
+                        .w_full()
+                        .truncate()
+                        .child(folder.display().to_string()),
                 )
-            })
+                .child(
+                    div()
+                        .w_full()
+                        .line_clamp(2)
+                        .text_color(palette.accent_ink)
+                        .child(name.to_owned()),
+                )
+        } else {
+            field_box(palette)
+                .id("review-path")
+                .child("Choose a folder to see the full save path.")
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(quiet("WILL BE SAVED AS", palette).font_family(MONO_FONT))
+            .child(preview.rounded(px(12.)).font_family(MONO_FONT).text_xs())
     }
 
     fn review_row(
         &self,
         file: &TorrentFile,
+        depth: usize,
         draft: &Draft,
         palette: Palette,
         cx: &Context<Self>,
     ) -> Div {
         let index = file.index;
         let selected = !draft.skipped.contains(&index);
-        let (name, folder) = file_parts(&file.path);
+        let (name, _) = file_parts(&file.path);
         div()
             .flex()
             .items_center()
             .gap_1()
-            .px_1()
-            .py_0p5()
-            .border_b_1()
-            .border_color(palette.line)
+            .pl(review_indent(depth))
+            .pr_1()
+            .py_1()
+            .rounded(px(10.))
+            .when(Some(index) == draft.reviewed, |el| el.bg(palette.hover))
             .child(
                 control(("file-selection", index as usize), palette)
                     .flex_none()
@@ -3593,7 +4361,7 @@ impl Desktop {
                     .min_w_0()
                     .px_2()
                     .py_0p5()
-                    .when(Some(index) == draft.reviewed, |el| el.bg(palette.select))
+                    .when(!selected, |el| el.text_color(palette.quiet))
                     .tooltip(make_tooltip(file.path.clone(), palette))
                     .child(
                         div()
@@ -3604,14 +4372,6 @@ impl Desktop {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(name.to_owned()),
                     )
-                    .when_some(folder, |el, folder| {
-                        el.child(
-                            quiet(folder.to_owned(), palette)
-                                .line_height(px(15.))
-                                .max_w_full()
-                                .truncate(),
-                        )
-                    })
                     .on_click(cx.listener(move |view, _, _, cx| {
                         if let Some(draft) = &mut view.draft
                             && !draft.submitting
@@ -3621,7 +4381,17 @@ impl Desktop {
                         }
                     })),
             )
-            .child(quiet(quantity(file.size), palette).flex_none().pr_2())
+            .child(
+                div()
+                    .flex_none()
+                    .text_right()
+                    .pr_2()
+                    .child(quiet(quantity(file.size), palette).font_family(MONO_FONT))
+                    .child(
+                        quiet(if selected { "Selected" } else { "Skipped" }, palette)
+                            .when(selected, |el| el.text_color(palette.accent_ink)),
+                    ),
+            )
     }
 
     fn input(
@@ -3642,7 +4412,12 @@ impl Desktop {
             )
             .when(!read_only, |el| el.child(field.clone()))
             .when(read_only, |el| {
-                el.child(div().truncate().child(field.read(cx).text.clone()))
+                el.child(
+                    div()
+                        .line_height(px(22.))
+                        .truncate()
+                        .child(field.read(cx).text.clone()),
+                )
             })
     }
 
@@ -3654,49 +4429,11 @@ impl Desktop {
             .line_height(px(em * 1.14))
             .child(text.into())
     }
-
-    fn file_tile(&self, name: &str, size: f32, palette: Palette) -> Div {
-        let extension = Path::new(name)
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .unwrap_or_default()
-            .to_ascii_uppercase();
-        let kind = match extension.as_str() {
-            "ISO" | "IMG" | "DMG" => Some(0),
-            "MP4" | "MKV" | "MOV" | "WEBM" | "AVI" | "M4V" => Some(1),
-            "ZIP" | "RAR" | "7Z" | "TAR" | "GZ" | "XZ" | "BZ2" | "ZST" => Some(2),
-            "FLAC" | "MP3" | "WAV" | "AAC" | "OGG" | "M4A" => Some(3),
-            _ => None,
-        };
-        let label = if !extension.is_empty()
-            && extension.len() <= 4
-            && extension.bytes().all(|byte| byte.is_ascii_alphanumeric())
-        {
-            extension
-        } else {
-            "TOR".into()
-        };
-        let (fill, ink) = kind.map_or((palette.field, palette.quiet), |i| palette.tile_colors[i]);
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(px(size))
-            .rounded_full()
-            .border_1()
-            .border_color(fill.blend(Rgba { a: 0.16, ..ink }))
-            .bg(fill)
-            .text_color(ink)
-            .font(self.heading_font.clone())
-            .font_weight(FontWeight::BOLD)
-            .text_size(px(if size < 30. { 9. } else { 10. }))
-            .child(label)
-    }
 }
 
 impl Render for Desktop {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.prepare_settings_forms(window, cx);
         let palette = Palette {
             keyboard_focus: self.keyboard_focus,
             motion: !self.preferences.reduce_motion,
@@ -3712,17 +4449,44 @@ impl Render for Desktop {
         };
         let viewport = window.viewport_size();
         let width = viewport.width;
-        let wide = width >= px(1116.);
+        let wide = width >= px(1280.);
         let narrow = width < px(732.);
         let below = width <= px(936.);
         let collapsed = self.preferences.collapsed;
         let wrapped = narrow && !collapsed;
         let scroll_workspace = wrapped && !self.settings;
+        let inspected_rows = if self.settings {
+            Vec::new()
+        } else {
+            let rows = self.visible_rows();
+            let start = if rows.len() > VIRTUAL_ROW_THRESHOLD {
+                self.virtual_list
+                    .logical_scroll_top()
+                    .item_ix
+                    .saturating_sub(2)
+            } else {
+                0
+            };
+            // Include rows on both sides of the viewport to cover scrolling and resize.
+            let count = (f32::from(viewport.height) / 28.).ceil() as usize + 12;
+            rows.into_iter()
+                .skip(start)
+                .take(count.max(VIRTUAL_ROW_THRESHOLD))
+                .map(|row| row.id)
+                .collect()
+        };
+        if inspected_rows != self.inspected_rows {
+            let _ = self
+                .commands
+                .send(Command::InspectRows(inspected_rows.clone()));
+            self.inspected_rows = inspected_rows;
+        }
         let rows = self.visible_rows();
         let row = self.inspected_row(&rows);
         let show_inspector = self.inspector_open
             && !self.settings
-            && (!narrow || (row.is_some() && !self.traffic_open));
+            && row.is_some()
+            && (!narrow || !self.traffic_open);
         let inspector_in_library = show_inspector && below && narrow;
         let sidebar_width = if collapsed {
             px(if narrow { 53. } else { 65. })
@@ -3730,14 +4494,14 @@ impl Render for Desktop {
             px(0.)
         } else {
             self.sidebar_width
-                .unwrap_or(px(if wide { 200. } else { 178. }))
+                .unwrap_or(px(if wide { 240. } else { 178. }))
         };
         let inspector_width = if below || !show_inspector {
             px(0.)
         } else {
             let maximum = (width - sidebar_width - px(350.)).clamp(px(245.), px(500.));
             self.inspector_width
-                .unwrap_or(px(if wide { 320. } else { 283. }))
+                .unwrap_or(px(if wide { 390. } else { 283. }))
                 .min(maximum)
         };
         let inspector_extent = if below {
@@ -3754,17 +4518,20 @@ impl Render for Desktop {
         } else {
             inspector_width
         };
-        let library_inset = if narrow {
-            14.
-        } else if wide {
-            26.
-        } else {
-            19.
+        let list_width = width - sidebar_width - inspector_width - px(2. * library_inset(width));
+        let toolbar_width = list_width + inspector_width;
+        let toolbar = || {
+            div()
+                .flex_none()
+                .px(px(library_inset(width)))
+                .pt(px(if wrapped { 10. } else { 13. }))
+                .pb_2()
+                .child(if self.selecting {
+                    self.selection_toolbar(&rows, library_palette, cx)
+                } else {
+                    self.library_toolbar(library_palette, toolbar_width, wrapped, window, cx)
+                })
         };
-        let columns = TransferColumns::new(
-            width - sidebar_width - inspector_width - px(2. * library_inset),
-            wide,
-        );
         let main = div()
             .id("main-content")
             .flex()
@@ -3779,7 +4546,7 @@ impl Render for Desktop {
             .child(self.library(
                 &rows,
                 library_palette,
-                columns,
+                list_width,
                 scroll_workspace,
                 window,
                 cx,
@@ -3792,6 +4559,7 @@ impl Render for Desktop {
             .min_h_0()
             .when(wrapped, |el| el.w(width).flex_col())
             .flex_1()
+            .when(wrapped && !self.settings, |el| el.child(toolbar()))
             .when(!self.settings, |el| {
                 el.child(reveal(
                     self.sidebar(library_palette, width, sidebar_width, wrapped, cx),
@@ -3799,8 +4567,8 @@ impl Render for Desktop {
                     palette.motion,
                 ))
             })
-            .when(self.settings && !narrow, |el| {
-                el.child(self.settings_sidebar(library_palette, cx))
+            .when(self.settings && !narrow && !self.reviewing_import(), |el| {
+                el.child(self.settings_sidebar(library_palette, window, cx))
             })
             .child(if self.settings {
                 reveal(
@@ -3809,7 +4577,18 @@ impl Render for Desktop {
                     palette.motion,
                 )
             } else {
-                reveal(main, "library-in", palette.motion)
+                reveal(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .min_w_0()
+                        .min_h_0()
+                        .flex_1()
+                        .when(!wrapped, |el| el.child(toolbar()))
+                        .child(main),
+                    "library-in",
+                    palette.motion,
+                )
             });
         let content = div()
             .id("workspace")
@@ -3906,8 +4685,15 @@ impl Render for Desktop {
                 } else if view.sort_open {
                     view.sort_open = false;
                     cx.notify();
+                } else if view.file_priority_open.take().is_some() {
+                    cx.notify();
                 } else if view.draft.is_none() && view.settings {
                     view.back_from_settings(window, cx);
+                } else if view.selecting {
+                    view.selecting = false;
+                    view.bulk_selection.clear();
+                    window.focus(&view.rows_focus);
+                    cx.notify();
                 } else if view.draft.is_none() && view.traffic_open {
                     view.traffic_open = false;
                     cx.notify();
@@ -3916,23 +4702,57 @@ impl Render for Desktop {
             .on_action(cx.listener(|view, _: &Tab, window, cx| {
                 view.set_keyboard_focus(true, cx);
                 window.focus_next();
+                view.reveal_add_focus(window, cx);
             }))
             .on_action(cx.listener(|view, _: &BackTab, window, cx| {
                 view.set_keyboard_focus(true, cx);
                 window.focus_prev();
+                view.reveal_add_focus(window, cx);
             }))
             .on_drop(cx.listener(Self::dropped))
             .child(content)
             .when_some(self.management.network_problem.as_ref(), |el, problem| {
+                if self.settings {
+                    return el;
+                }
+                let held = self.transfers.iter().filter(|row| row.state == "Waiting for network").count();
                 el.child(reveal(
                     div()
                         .flex_none()
+                        .mx_3()
+                        .mb_1()
+                        .rounded(px(14.))
                         .px_4()
                         .py_2()
-                        .bg(palette.select)
+                        .gap_2()
+                        .bg(palette.tile_colors[0].0)
                         .text_color(palette.danger)
                         .text_sm()
-                        .child(format!("{problem}.")),
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .child(div().flex_1().min_w(px(160.))
+                            .child(icon_label("danger-circle", if held == 0 { problem.clone() } else {
+                                format!("{problem} · {held} held")
+                            }, palette.danger))
+                            .child(quiet("Fero won’t use a different route. Transfers you paused stay paused.", palette).text_xs()))
+                        .child(
+                                button(
+                                    "route-settings",
+                                    "Network settings…",
+                                    library_palette,
+                                    false,
+                                )
+                                .on_click(cx.listener(
+                                    |view, _, window, cx| {
+                                        view.open_settings_section(
+                                            SettingsSection::Network,
+                                            window,
+                                            cx,
+                                        );
+                                    },
+                                )),
+                        ),
                     "network-notice-in",
                     palette.motion,
                 ))
@@ -3963,13 +4783,61 @@ impl Render for Desktop {
                     palette.motion,
                 ))
             })
-            .child(self.footer(rows.len(), library_palette, cx))
+            .when(!self.settings, |el| {
+                el.child(self.footer(&rows, width, library_palette, cx))
+            })
+            .when(!self.settings && library_palette.interactive, |el| {
+                el.child(
+                    div()
+                        .id("library-drop-preview")
+                        .absolute()
+                        .inset_0()
+                        .invisible()
+                        .drag_over::<ExternalPaths>(move |style, paths, _, _| {
+                            if paths.paths().iter().any(|path| is_torrent(path)) {
+                                style.visible()
+                            } else {
+                                style
+                            }
+                        })
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .justify_center()
+                        .items_center()
+                        .bg(palette.select)
+                        .child(
+                            div()
+                                .size(px(72.))
+                                .rounded(px(20.))
+                                .bg(palette.accent)
+                                .flex()
+                                .justify_center()
+                                .items_center()
+                                .child(icon("arrow-down", palette.on_accent, 31.)),
+                        )
+                        .child(self.heading("Drop to review", 26.))
+                        .child(quiet("Nothing downloads until you confirm.", palette)),
+                )
+            })
             .when_some(self.draft.as_ref(), |el, draft| {
                 el.child(self.add_dialog(draft, palette, window, cx))
             })
             .when_some(self.editor.as_ref(), |el, editor| {
                 el.child(self.editor_dialog(editor, palette, window, cx))
             })
+    }
+}
+
+fn tab_palette(palette: Palette, active: bool) -> Palette {
+    if active {
+        Palette {
+            hover: palette.ink,
+            focus_ring: palette.accent,
+            ..palette
+        }
+    } else {
+        palette
     }
 }
 
@@ -4015,6 +4883,7 @@ fn button(
         palette
     };
     control(id, interaction)
+        .whitespace_nowrap()
         .px(px(13.))
         .py_2()
         .justify_center()
@@ -4027,12 +4896,28 @@ fn button(
             palette.field
         })
         .when(primary, |el| el.text_color(palette.on_accent).shadow_sm())
-        .when(!primary, |el| el.border_color(palette.outline))
+        .when(
+            primary && palette.interactive && palette.keyboard_focus,
+            |el| {
+                // An edge ring vanishes into the fill or the page, so leave a gap and ring outside it.
+                el.focus(move |el| {
+                    el.border_color(palette.on_accent)
+                        .shadow(vec![gpui::BoxShadow {
+                            color: palette.accent_ink.into(),
+                            offset: gpui::point(px(0.), px(0.)),
+                            // GPUI draws nothing at zero blur.
+                            blur_radius: px(0.5),
+                            spread_radius: px(2.),
+                        }])
+                })
+            },
+        )
         .child(label)
 }
 
 fn quiet_button(id: impl Into<ElementId>, label: &'static str, palette: Palette) -> Stateful<Div> {
     control(id, palette)
+        .whitespace_nowrap()
         .px(px(7.))
         .py_2()
         .text_xs()
@@ -4048,24 +4933,17 @@ fn field_box(palette: Palette) -> Div {
         .py_1p5()
         .rounded(px(18.))
         .bg(palette.field)
+        // Invisible until a caller colours it as the focus ring.
         .border_1()
-        .border_color(palette.outline)
+        .border_color(gpui::transparent_black())
 }
 
 fn heading_size(width: gpui::Pixels, minimum: f32) -> f32 {
     (f32::from(width) * 0.033 + 2.).clamp(minimum, 44.)
 }
 
-fn status_label(row: &Transfer, palette: Palette) -> Div {
-    let color = state_color(row, palette);
-    div()
-        .flex()
-        .items_center()
-        .gap(px(5.))
-        .text_color(color)
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(div().size(px(5.)).flex_none().rounded_full().bg(color))
-        .child(row.state.clone())
+fn library_inset(width: Pixels) -> f32 {
+    if width < px(732.) { 10. } else { 12. }
 }
 
 fn checkbox(
@@ -4090,13 +4968,8 @@ fn checkmark(checked: bool, palette: Palette) -> Div {
         .items_center()
         .justify_center()
         .size(px(17.))
-        .rounded_full()
-        .border_1()
-        .border_color(if checked {
-            palette.accent
-        } else {
-            palette.quiet
-        })
+        .rounded(px(6.))
+        .when(!checked, |el| el.bg(palette.unticked()))
         .when(checked, |el| {
             el.bg(palette.accent)
                 .text_color(palette.on_accent)
@@ -4133,6 +5006,8 @@ struct Tooltip(gpui::SharedString, Palette);
 impl Render for Tooltip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         field_box(self.1)
+            // A tooltip is its own view, so it does not inherit the window's font.
+            .font_family(BODY_FONT)
             .max_w(px(310.))
             .text_sm()
             .text_color(self.1.ink)
@@ -4163,20 +5038,13 @@ fn nav_icon(
         .tooltip(make_tooltip(label, palette))
 }
 
-fn settings_row(label: &'static str, palette: Palette) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .pt_3()
-        .border_t_1()
-        .border_color(palette.line)
-        .child(
-            div()
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(label),
-        )
+fn settings_row(label: &'static str) -> Div {
+    div().flex().flex_col().gap_2().pt_3().child(
+        div()
+            .text_sm()
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(label),
+    )
 }
 
 fn file_parts(path: &str) -> (&str, Option<&str>) {
@@ -4192,6 +5060,51 @@ fn file_parts(path: &str) -> (&str, Option<&str>) {
     (name, parent)
 }
 
+enum ReviewEntry<'a> {
+    Folder(&'a Path, usize),
+    File(&'a TorrentFile, usize),
+}
+
+fn review_indent(depth: usize) -> Pixels {
+    px(4. + 14. * depth.min(6) as f32)
+}
+
+fn review_tree<'a>(
+    files: &'a [TorrentFile],
+    collapsed: &HashSet<PathBuf>,
+    query: &str,
+    limit: usize,
+) -> Vec<ReviewEntry<'a>> {
+    let mut entries = Vec::new();
+    let mut shown_folders = HashSet::new();
+    'files: for file in files {
+        if !query.is_empty() && !file.path.to_lowercase().contains(query) {
+            continue;
+        }
+        let folders: Vec<_> = Path::new(&file.path)
+            .ancestors()
+            .skip(1)
+            .filter(|parent| parent.file_name().is_some())
+            .collect();
+        for (depth, folder) in folders.iter().rev().copied().enumerate() {
+            if shown_folders.insert(folder) {
+                entries.push(ReviewEntry::Folder(folder, depth));
+                if entries.len() == limit {
+                    break 'files;
+                }
+            }
+            if query.is_empty() && collapsed.contains(folder) {
+                continue 'files;
+            }
+        }
+        entries.push(ReviewEntry::File(file, folders.len()));
+        if entries.len() == limit {
+            break;
+        }
+    }
+    entries
+}
+
 fn absolute_folder(text: &str) -> Option<PathBuf> {
     let path = match text.strip_prefix("~/") {
         Some(relative) => dirs::home_dir()?.join(relative),
@@ -4203,23 +5116,40 @@ fn absolute_folder(text: &str) -> Option<PathBuf> {
 fn detail(label: &'static str, value: String, palette: Palette) -> Div {
     div()
         .flex()
-        .justify_between()
+        .items_baseline()
+        .min_w_0()
         .gap_2()
         .text_sm()
-        .child(div().text_color(palette.quiet).child(label))
-        .child(div().text_right().child(value))
+        .child(div().flex_none().text_color(palette.quiet).child(label))
+        .child(
+            div()
+                .id(label)
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_right()
+                .font_family(MONO_FONT)
+                .tooltip(make_tooltip(value.clone(), palette))
+                .child(value),
+        )
 }
 
-fn progress(row: &Transfer, height: f32, palette: Palette) -> ProgressTrack {
+fn progress(row: &Transfer, height: f32, palette: Palette, segmented: bool) -> ProgressTrack {
     ProgressTrack {
         id: row.id,
         height: px(height),
         value: row.progress,
         track: palette.track,
         animate: palette.motion,
+        pieces: if segmented {
+            row.row_pieces.clone()
+        } else {
+            Vec::new()
+        },
         fill: match row.state.as_str() {
             "Seeding" => palette.seed,
             "Downloading" => palette.download,
+            "Waiting for peers" => palette.amber,
             "Error" => palette.danger,
             _ => palette.quiet,
         },
@@ -4227,21 +5157,21 @@ fn progress(row: &Transfer, height: f32, palette: Palette) -> ProgressTrack {
 }
 
 fn download_pieces(map: &PieceMap, panel_width: gpui::Pixels, palette: Palette) -> Div {
-    let colors = [palette.track, palette.download, palette.seed];
+    let colors = [
+        palette.track,
+        palette.track.blend(Rgba {
+            a: 0.47,
+            ..palette.download
+        }),
+        palette.download,
+    ];
     let cells = map.cells.clone();
-    let pitch = 7.;
-    // The card has 22 px of horizontal padding and borders.
-    let columns = ((f32::from(panel_width) - 20.) / pitch).floor().max(1.) as usize;
-    let grid_height = cells.len().div_ceil(columns) as f32 * pitch - 2.;
+    let columns = (f32::from(panel_width) / 7.).floor().max(1.) as usize;
+    let grid_height = cells.len().div_ceil(columns) as f32 * 8. - 2.;
     div()
         .flex()
         .flex_col()
-        .gap(px(9.))
-        .p(px(10.))
-        .rounded(px(CARD_RADIUS))
-        .border_1()
-        .border_color(palette.line)
-        .bg(palette.paper)
+        .gap_1()
         .child(
             div()
                 .flex()
@@ -4250,17 +5180,19 @@ fn download_pieces(map: &PieceMap, panel_width: gpui::Pixels, palette: Palette) 
                 .justify_between()
                 .gap_x_2()
                 .child(
-                    div()
-                        .text_size(px(13.))
-                        .font_weight(FontWeight::BOLD)
-                        .child("Torrent pieces"),
+                    quiet("PIECE MAP", palette)
+                        .font_family(MONO_FONT)
+                        .text_size(px(10.)),
                 )
                 .child(
-                    quiet(format!("{} each", quantity(map.piece_size.into())), palette).text_xs(),
+                    quiet(format!("{} each", quantity(map.piece_size.into())), palette)
+                        .font_family(MONO_FONT)
+                        .text_size(px(10.)),
                 ),
         )
         .child(
             div()
+                .font_family(MONO_FONT)
                 .text_xs()
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(format!("{} of {} pieces", map.have, map.total)),
@@ -4274,20 +5206,12 @@ fn download_pieces(map: &PieceMap, panel_width: gpui::Pixels, palette: Palette) 
                         if !clip.intersects(&bounds) {
                             return;
                         }
-                        let step = bounds.size.width / cells.len() as f32;
-                        let mut start = 0;
-                        for run in cells.chunk_by(|a, b| a == b) {
-                            let origin = point(bounds.left() + step * start as f32, bounds.top());
-                            window.paint_quad(fill(
-                                Bounds::new(origin, size(step * run.len() as f32, px(6.))),
-                                colors[run[0] as usize],
-                            ));
-                            start += run.len();
-                        }
+                        let pitch = bounds.size.width / columns as f32;
                         for (index, state) in cells.into_iter().enumerate() {
-                            let x = bounds.left() + px((index % columns) as f32 * pitch);
-                            let y = bounds.top() + px(15. + (index / columns) as f32 * pitch);
-                            let cell_bounds = Bounds::new(point(x, y), size(px(5.), px(5.)));
+                            let x = bounds.left() + pitch * (index % columns) as f32;
+                            let y = bounds.top() + px((index / columns) as f32 * 8.);
+                            let cell_bounds =
+                                Bounds::new(point(x, y), size(pitch - px(2.), px(6.)));
                             if clip.intersects(&cell_bounds) {
                                 let mut cell = fill(cell_bounds, colors[state as usize]);
                                 cell.corner_radii = px(1.).into();
@@ -4297,7 +5221,7 @@ fn download_pieces(map: &PieceMap, panel_width: gpui::Pixels, palette: Palette) 
                     },
                 )
                 .w_full()
-                .h(px(15. + grid_height)),
+                .h(px(grid_height)),
             ),
         )
         .child(
@@ -4323,7 +5247,21 @@ fn download_pieces(map: &PieceMap, panel_width: gpui::Pixels, palette: Palette) 
         })
 }
 
-fn download_chart(history: &VecDeque<i32>, palette: Palette) -> Div {
+fn download_samples(history: &VecDeque<(Instant, i32)>, now: Instant) -> [i64; RATE_SAMPLES] {
+    let mut samples = [0; RATE_SAMPLES];
+    for &(at, bytes) in history {
+        let age = now.saturating_duration_since(at);
+        if age <= RATE_WINDOW {
+            let index = RATE_SAMPLES - 1 - (age.as_secs() / RATE_INTERVAL.as_secs()) as usize;
+            samples[index] = samples[index].max(i64::from(bytes));
+        }
+    }
+    samples
+}
+
+fn download_chart(history: &VecDeque<(Instant, i32)>, palette: Palette) -> Div {
+    let samples = download_samples(history, Instant::now());
+    let peak = samples.into_iter().max().unwrap_or(0);
     div()
         .flex()
         .flex_col()
@@ -4334,26 +5272,22 @@ fn download_chart(history: &VecDeque<i32>, palette: Palette) -> Div {
         .child(
             div()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
                 .gap_2()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child("Download activity"),
-                )
-                .child(quiet("Last minute", palette)),
+                .font_family(MONO_FONT)
+                .child(quiet("Last 60 s · Download", palette))
+                .child(quiet(format!("Peak {}", rate(peak)), palette)),
         )
-        .child(rate_plot(
-            history.iter().map(|&rate| i64::from(rate)).collect(),
+        .child(traffic_plot(
+            samples.into_iter().collect(),
             palette.download,
             palette,
         ))
-        .child(rate_axis(palette))
 }
 
-fn traffic_rates(transfers: &[Transfer]) -> [i64; 2] {
+pub(crate) fn traffic_rates(transfers: &[Transfer]) -> [i64; 2] {
     transfers.iter().fold([0, 0], |[down, up], row| {
         [
             down + i64::from(row.download_rate),
@@ -4362,7 +5296,28 @@ fn traffic_rates(transfers: &[Transfer]) -> [i64; 2] {
     })
 }
 
-fn rate_plot(rates: Vec<i64>, color: Rgba, palette: Palette) -> impl IntoElement {
+fn traffic_plot(history: VecDeque<i64>, color: Rgba, palette: Palette) -> impl IntoElement {
+    let peak = history.iter().copied().max().unwrap_or(0).max(1) as f32;
+    let missing = RATE_SAMPLES - history.len();
+    let bars = std::iter::repeat_n(0, missing).chain(history).map(|rate| {
+        div()
+            .flex_1()
+            .rounded(px(2.))
+            .bg(palette.field)
+            .flex()
+            .items_end()
+            .child(
+                div()
+                    .w_full()
+                    .rounded(px(2.))
+                    .bg(color)
+                    .h(relative(rate as f32 / peak)),
+            )
+    });
+    div().flex().gap(px(3.)).h(px(46.)).my_1().children(bars)
+}
+
+fn rate_plot(rates: Vec<i64>, color: Rgba, palette: Palette) -> gpui::Canvas<()> {
     let peak = rates.iter().copied().max().unwrap_or(0).max(1) as f32;
     let first_sample = RATE_SAMPLES - rates.len();
     canvas(
@@ -4393,19 +5348,31 @@ fn rate_plot(rates: Vec<i64>, color: Rgba, palette: Palette) -> impl IntoElement
     .border_color(palette.line)
 }
 
-fn rate_axis(palette: Palette) -> Div {
-    div()
-        .flex()
-        .justify_between()
-        .child(quiet("60s ago", palette).text_size(px(11.)))
-        .child(quiet("Now", palette).text_size(px(11.)))
+fn swarm_availability(map: &PieceMap) -> String {
+    if map.available_copies_milli < 0 {
+        "Unavailable while seeding".into()
+    } else {
+        format!(
+            "{:.2} distributed copies",
+            map.available_copies_milli as f64 / 1000.
+        )
+    }
 }
 
-fn state_color(row: &Transfer, palette: Palette) -> Rgba {
-    match row.state.as_str() {
+fn eta_time(seconds: u64) -> String {
+    match seconds {
+        0..=59 => format!("{seconds}s"),
+        60..=3599 => format!("{}m {}s", seconds / 60, seconds % 60),
+        _ => format!("{}h {}m", seconds / 3600, (seconds % 3600) / 60),
+    }
+}
+
+fn state_color(state: &str, palette: Palette) -> Rgba {
+    match state {
         "Seeding" => palette.seed,
         "Downloading" => palette.download,
-        "Paused" | "Waiting for peers" => palette.amber,
+        "Waiting for peers" => palette.amber,
+        "Waiting for network" => palette.danger,
         "Fetching metadata" => palette.blue,
         "Error" => palette.danger,
         _ => palette.quiet,
@@ -4416,7 +5383,7 @@ fn percent(row: &Transfer) -> String {
     format!("{:.0}%", row.progress.clamp(0., 1.) * 100.)
 }
 
-fn quantity(bytes: i64) -> String {
+pub(crate) fn quantity(bytes: i64) -> String {
     if bytes < 1024 {
         return format!("{} B", bytes.max(0));
     }
@@ -4430,24 +5397,253 @@ fn quantity(bytes: i64) -> String {
     format!("{:.1} {unit}", bytes as f64 / divisor)
 }
 
-fn rate(bytes: i64) -> String {
+pub(crate) fn rate(bytes: i64) -> String {
     format!("{}/s", quantity(bytes))
 }
 
-fn row_rate(row: &Transfer) -> (Option<(&'static str, i64)>, Option<String>) {
+pub(crate) fn row_rate(row: &Transfer) -> (Option<(&'static str, i64)>, Option<String>) {
     if row.download_rate > 0 && !row.paused && row.remaining > 0 {
         let seconds = (row.remaining - 1) / i64::from(row.download_rate) + 1;
-        let eta = if seconds >= 3600 {
-            format!("{}h {}m", seconds / 3600, seconds / 60 % 60)
-        } else if seconds >= 60 {
-            format!("{}m {}s", seconds / 60, seconds % 60)
-        } else {
-            format!("{seconds}s")
-        };
-        (Some(("arrow-down", row.download_rate.into())), Some(eta))
+        (
+            Some(("arrow-down", row.download_rate.into())),
+            Some(eta_time(seconds as u64)),
+        )
     } else if row.upload_rate > 0 && !row.paused {
         (Some(("arrow-up", row.upload_rate.into())), None)
     } else {
         (None, None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn destination_space_rejects_old_results_even_when_the_path_is_reselected() {
+        let mut sequence = 0;
+        let mut dialog = SpaceCheck::default();
+        let mut settings = SpaceCheck::default();
+        let first = Some(PathBuf::from("first"));
+        let second = Some(PathBuf::from("second"));
+
+        assert!(dialog.request(first.clone(), &mut sequence).is_some());
+        let old = sequence;
+        assert!(settings.request(first.clone(), &mut sequence).is_some());
+        assert!(!settings.matches(old, first.clone()));
+        assert!(dialog.request(second, &mut sequence).is_some());
+        assert!(dialog.request(first.clone(), &mut sequence).is_some());
+        assert!(!dialog.matches(old, first.clone()));
+        assert!(dialog.matches(sequence, first.clone()));
+        assert!(dialog.request(first, &mut sequence).is_none());
+    }
+
+    #[test]
+    fn review_tree_keeps_paths_and_indices_when_collapsing_or_searching() {
+        let files = [
+            ("Film/clip.mkv", 5),
+            ("Film/subtitles/en.srt", 2),
+            ("Film/subtitles/fr.srt", 4),
+            ("Film extras/notes.txt", 0),
+            ("README.txt", 7),
+        ]
+        .map(|(path, index)| TorrentFile {
+            index,
+            path: path.into(),
+            size: 1,
+            selected: true,
+            priority: 4,
+        });
+        let describe = |entries: Vec<ReviewEntry<'_>>| {
+            entries
+                .into_iter()
+                .map(|entry| match entry {
+                    ReviewEntry::Folder(path, depth) => (
+                        path.file_name().unwrap().to_string_lossy().into_owned(),
+                        depth,
+                        None,
+                    ),
+                    ReviewEntry::File(file, depth) => {
+                        (file_parts(&file.path).0.to_owned(), depth, Some(file.index))
+                    }
+                })
+                .collect::<Vec<_>>()
+        };
+        let collapsed = HashSet::from([PathBuf::from("Film/subtitles")]);
+        assert_eq!(
+            describe(review_tree(&files, &collapsed, "", 12)),
+            [
+                ("Film".into(), 0, None),
+                ("clip.mkv".into(), 1, Some(5)),
+                ("subtitles".into(), 1, None),
+                ("Film extras".into(), 0, None),
+                ("notes.txt".into(), 1, Some(0)),
+                ("README.txt".into(), 0, Some(7)),
+            ]
+        );
+        assert_eq!(
+            describe(review_tree(&files, &collapsed, "fr.srt", 12)),
+            [
+                ("Film".into(), 0, None),
+                ("subtitles".into(), 1, None),
+                ("fr.srt".into(), 2, Some(4)),
+            ]
+        );
+        assert_eq!(review_tree(&files, &HashSet::new(), "", 2).len(), 2);
+    }
+
+    #[test]
+    fn transfer_graph_uses_only_samples_in_the_last_minute() {
+        let start = Instant::now();
+        let now = start + Duration::from_secs(80);
+        let history = VecDeque::from([
+            (start, 999),
+            (now - RATE_WINDOW - Duration::from_millis(1), 800),
+            (now - RATE_WINDOW, 100),
+            (now - Duration::from_secs(9), 200),
+            (now, 50),
+        ]);
+        let samples = download_samples(&history, now);
+        assert_eq!(samples[0], 100);
+        assert_eq!(samples[RATE_SAMPLES - 3], 200);
+        assert_eq!(samples[RATE_SAMPLES - 2], 0);
+        assert_eq!(samples[RATE_SAMPLES - 1], 50);
+        assert_eq!(samples.into_iter().max(), Some(200));
+        assert_eq!(
+            download_samples(&history, now + RATE_WINDOW + Duration::from_millis(1)),
+            [0; RATE_SAMPLES]
+        );
+    }
+
+    #[test]
+    fn sidebar_counts_categories_case_insensitively() {
+        let options = [
+            TransferOptions {
+                category: "Linux images".into(),
+                ..Default::default()
+            },
+            TransferOptions {
+                category: " linux images ".into(),
+                ..Default::default()
+            },
+            TransferOptions {
+                category: "Photos, videos".into(),
+                ..Default::default()
+            },
+            TransferOptions::default(),
+        ];
+        assert_eq!(
+            LabelKind::Category
+                .counts(options.iter())
+                .collect::<Vec<_>>(),
+            [
+                ("linux images".into(), "Linux images", 2),
+                ("photos, videos".into(), "Photos, videos", 1),
+            ]
+        );
+        assert!(LabelKind::Category.matches(Some(&options[2]), "photos, videos"));
+        assert!(!LabelKind::Category.matches(Some(&options[2]), "photos"));
+        assert!(LabelKind::Category.matches(Some(&options[3]), ""));
+        assert!(!LabelKind::Category.matches(None, "linux images"));
+    }
+
+    #[test]
+    fn sidebar_counts_each_tag_once_per_transfer() {
+        let options = [
+            TransferOptions {
+                tags: "LTS, lts, , mirror".into(),
+                ..Default::default()
+            },
+            TransferOptions {
+                tags: "lts,mirror archive".into(),
+                ..Default::default()
+            },
+        ];
+        assert_eq!(
+            LabelKind::Tag.counts(options.iter()).collect::<Vec<_>>(),
+            [
+                ("lts".into(), "LTS", 2),
+                ("mirror".into(), "mirror", 1),
+                ("mirror archive".into(), "mirror archive", 1),
+            ]
+        );
+        assert!(LabelKind::Tag.matches(Some(&options[1]), "mirror archive"));
+        assert!(!LabelKind::Tag.matches(Some(&options[1]), "mirror"));
+    }
+
+    #[test]
+    fn stall_reason_distinguishes_peers_tracker_errors_and_paused_transfers() {
+        let mut row = fixture_transfer();
+        row.paused = false;
+        row.finished = false;
+        row.state = "Waiting for peers".into();
+        assert_eq!(crate::stall_reason(&row, &[]), Some("No peers found yet."));
+        let trackers = [fero::Tracker {
+            url: "http://127.0.0.1/announce".into(),
+            tier: 0,
+            next_announce_secs: -1,
+            status: "Error".into(),
+            error: "Connection refused".into(),
+        }];
+        assert!(
+            crate::stall_reason(&row, &trackers)
+                .unwrap()
+                .contains("announces failed")
+        );
+        row.known_peers = 4;
+        assert!(
+            crate::stall_reason(&row, &[])
+                .unwrap()
+                .contains("none are connected")
+        );
+        row.state = "Fetching metadata".into();
+        row.has_metadata = false;
+        row.peers = 1;
+        assert!(
+            crate::stall_reason(&row, &[])
+                .unwrap()
+                .contains("send the file list")
+        );
+        row.paused = true;
+        assert_eq!(crate::stall_reason(&row, &trackers), None);
+    }
+
+    fn fixture_transfer() -> Transfer {
+        Transfer {
+            id: 1,
+            name: "Fixture".into(),
+            progress: 1.0,
+            download_rate: 0,
+            upload_rate: 0,
+            size: 100,
+            wanted: 100,
+            remaining: 0,
+            peers: 0,
+            known_peers: 0,
+            seeds: 0,
+            destination: String::new(),
+            state: "Paused".into(),
+            error: String::new(),
+            paused: true,
+            finished: true,
+            has_metadata: true,
+            downloaded: 100,
+            uploaded: 0,
+            row_pieces: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn completed_filter_includes_finished_transfers_in_multiple_states() {
+        let mut row = fixture_transfer();
+        let completed = LibraryFilter::Status(COMPLETED_FILTER);
+        assert!(completed.matches(&row, None));
+        assert!(LibraryFilter::Status(3).matches(&row, None));
+        for state in ["Seeding", "Ratio reached", "Queued"] {
+            row.state = state.into();
+            assert!(completed.matches(&row, None));
+        }
+        row.finished = false;
+        assert!(!completed.matches(&row, None));
     }
 }

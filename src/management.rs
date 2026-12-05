@@ -98,6 +98,12 @@ pub struct TransferOptions {
     pub seed_ratio: Option<u32>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WatchHistory {
+    pub imported: u64,
+    pub last_import: i64,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Management {
     pub limits: LibraryLimits,
@@ -107,6 +113,8 @@ pub struct Management {
     pub network_problem: Option<String>,
     pub watch_folders: Vec<PathBuf>,
     pub watch_problem: Option<String>,
+    pub watch_errors: HashMap<PathBuf, String>,
+    pub watch_history: HashMap<PathBuf, WatchHistory>,
     pub subscriptions: Vec<Subscription>,
     pub bandwidth_schedule: Option<BandwidthSchedule>,
     pub effective_bandwidth: Bandwidth,
@@ -136,6 +144,9 @@ impl Management {
                 id INTEGER PRIMARY KEY CHECK (id = 1), interface TEXT NOT NULL, dns TEXT
              );
              CREATE TABLE IF NOT EXISTS watch_folders (path TEXT PRIMARY KEY NOT NULL);
+             CREATE TABLE IF NOT EXISTS watch_history (
+                path TEXT PRIMARY KEY NOT NULL, imported INTEGER NOT NULL, last_import INTEGER NOT NULL
+             );
              CREATE TABLE IF NOT EXISTS transfer_options (
                 id INTEGER PRIMARY KEY REFERENCES transfers(id) ON DELETE CASCADE,
                 position INTEGER, category TEXT NOT NULL DEFAULT '', tags TEXT NOT NULL DEFAULT '',
@@ -148,6 +159,18 @@ impl Management {
             .prepare("SELECT path FROM watch_folders ORDER BY path")?
             .query_map([], |row| row.get::<_, String>(0).map(PathBuf::from))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
+        let watch_history = db
+            .prepare("SELECT path, imported, last_import FROM watch_history")?
+            .query_map([], |row| {
+                Ok((
+                    PathBuf::from(row.get::<_, String>(0)?),
+                    WatchHistory {
+                        imported: row.get(1)?,
+                        last_import: row.get(2)?,
+                    },
+                ))
+            })?
+            .collect::<rusqlite::Result<HashMap<_, _>>>()?;
         let mut network = db
             .query_row(
                 "SELECT listen_port, connections FROM network_settings WHERE id = 1",
@@ -205,6 +228,7 @@ impl Management {
             active_network: network.clone(),
             network,
             watch_folders,
+            watch_history,
             subscriptions,
             bandwidth_schedule,
             ..Self::default()

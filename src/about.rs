@@ -8,12 +8,16 @@ pub const SOLAR_LICENSE: &str = "https://creativecommons.org/licenses/by/4.0/";
 pub const NOTICES: &[(&str, &str)] = &[
     ("Fero · MIT", include_str!("../LICENSE")),
     (
-        "DM Sans · SIL Open Font License 1.1",
-        include_str!("../design/fonts/DM-Sans-OFL.txt"),
+        "Bricolage Grotesque · SIL Open Font License 1.1",
+        include_str!("../design/fonts/Bricolage-Grotesque-OFL.txt"),
     ),
     (
-        "Instrument Sans · SIL Open Font License 1.1",
-        include_str!("../design/fonts/Instrument-Sans-OFL.txt"),
+        "Onest · SIL Open Font License 1.1",
+        include_str!("../design/fonts/Onest-OFL.txt"),
+    ),
+    (
+        "JetBrains Mono · SIL Open Font License 1.1",
+        include_str!("../design/fonts/JetBrains-Mono-OFL.txt"),
     ),
     (
         "GPUI by Zed Industries · Apache 2.0",
@@ -41,7 +45,7 @@ pub const NOTICES: &[(&str, &str)] = &[
     ),
     (
         "c-ares · MIT",
-        include_str!("../docs/licenses/c-ares-1.34.8.txt"),
+        include_str!("../docs/licenses/c-ares-1.34.9.txt"),
     ),
     (
         "rustls · Apache 2.0, ISC, or MIT",
